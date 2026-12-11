@@ -2,12 +2,13 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {createHandler} from '../supabase/functions/vitrine-hml/core.ts';
 const ORIGIN='https://grafica-amei-vitrine-previa.vercel.app';
+const PAINEL='https://grafica-livre-interno.example.test';
 const workspace='323eb654-cc25-4c80-b31c-d49d54c1f232';
 const id='50b9437a-d685-4ee3-9ac1-cc5866128901';
 const foreign='8a34bd26-f9ba-4472-9e10-7d148ace609a';
 let state=null, role='owner', livePrice=4200, count=0, currentWorkspace=workspace;
 const deps={
- origin:ORIGIN,
+ origin:ORIGIN,extraOrigins:[PAINEL],
  authorize:async ()=>role==='owner'?currentWorkspace:null,
  items:async (_,ids)=>ids.includes(id)?[{id,nome:'Caneca teste',preco_unitario:livePrice}]:[],
  get:async (w,item,active)=>w===workspace&&state&&(!item||item===id)&&(!active||state.selecionado)?[state]:[],
@@ -29,6 +30,10 @@ const invoke=async(query='',body,auth=true,origin=ORIGIN)=>{
  return [r.status,await r.json(),r.headers];
 };
 assert.equal((await invoke('modo=previa',undefined,false))[0],401);
+const painel=await invoke('modo=previa',undefined,true,PAINEL);
+assert.equal(painel[0],200);
+assert.equal(painel[2].get('Access-Control-Allow-Origin'),PAINEL);
+assert.equal((await invoke('modo=previa',undefined,false,PAINEL))[0],401);
 assert.equal((await invoke('modo=previa',undefined,true,'https://externo.example.test'))[0],403);
 role='member';assert.equal((await invoke('modo=previa'))[0],403);role='owner';
 assert.equal((await invoke('item='+foreign))[0],404);
