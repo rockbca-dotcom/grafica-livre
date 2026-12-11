@@ -7,6 +7,9 @@ import {
   Button, Card, ConfirmDialog, DataTable, EmptyState, Field, Modal,
   MoneyInput, PageHeader, SearchBox, inputClass,
 } from '../components/ui'
+import { VitrineEditor } from '../features/vitrine/VitrineEditor'
+import { PILOT_ENABLED, listVitrine, saveVitrine } from '../features/vitrine/pilotStore'
+import ItemVitrine, { atualizarCatalogoSite, vitrineAtiva } from '../features/vitrine/ItemVitrine'
 import { formatCents } from '../lib/money'
 import { useAuth } from '../context/AuthContext'
 import { supabase } from '../data/supabaseClient'
@@ -82,9 +85,23 @@ export function ItemFormFields({
 export default function Itens() {
   const { db, saveItem, deleteItem } = useData()
   const { cloudMode, role } = useAuth()
+  const vitrinePiloto = PILOT_ENABLED && !cloudMode
+  const [vitrineItem, setVitrineItem] = useState<Item | null>(null)
   const podeVerCusto = !cloudMode || role === 'owner'
+  const podeGerenciarVitrine = vitrineAtiva && cloudMode && role === 'owner'
   const { showToast } = useToast()
+  const [sincronizandoSite, setSincronizandoSite] = useState(false)
   const [search, setSearch] = useState('')
+  const sincronizarSite = async (manual = false) => {
+    if (!podeGerenciarVitrine || sincronizandoSite) return
+    setSincronizandoSite(true)
+    try {
+      const quantidade = await atualizarCatalogoSite()
+      if (manual) showToast(`Vitrine atualizada: ${quantidade} itens.`)
+    } catch {
+      showToast('A loja não foi atualizada. O cadastro continua salvo. Use Atualizar catálogo do site para tentar novamente.', 'error')
+    } finally { setSincronizandoSite(false) }
+  }
   const [editing, setEditing] = useState<Item | null>(null)
   const [deleting, setDeleting] = useState<Item | null>(null)
   const [saving, setSaving] = useState(false)
@@ -112,11 +129,13 @@ export default function Itens() {
     if (custo !== undefined && (!Number.isSafeInteger(custo) || custo < 0 || custo > 999_999_999_999)) {
       showToast('Informe um custo válido, maior ou igual a zero.', 'error'); return
     }
+    const manterParaFotos = podeGerenciarVitrine && !db.itens.some((i) => i.id === editing.id)
     setSaving(true)
     try {
       await saveItem(editing, podeVerCusto && !erroCusto ? custo : undefined)
-      showToast('Item salvo com sucesso!')
-      setEditing(null)
+      showToast(manterParaFotos ? 'Item salvo. Agora você pode adicionar as fotos.' : 'Item salvo com sucesso!')
+      if (!manterParaFotos) setEditing(null)
+      void sincronizarSite()
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), 'error')
     } finally {
@@ -133,6 +152,9 @@ export default function Itens() {
           <>
             <SearchBox value={search} onChange={setSearch} placeholder="Buscar produto..." />
             <Button onClick={() => void abrir(novoItem(), true)}>+ Novo Produto</Button>
+            {podeGerenciarVitrine && <Button variant="secondary" disabled={sincronizandoSite} onClick={() => void sincronizarSite(true)}>
+              {sincronizandoSite ? 'Atualizando catálogo…' : 'Atualizar catálogo do site'}
+            </Button>}
           </>
         }
       />
@@ -218,7 +240,8 @@ export default function Itens() {
               header: '',
               className: 'text-right whitespace-nowrap',
               render: (i) => (
-                <div className="flex justify-end gap-1.5">
+                <div className="flex flex-wrap justify-end gap-1.5">
+                  {vitrinePiloto && <Button small variant="secondary" aria-label={`Fotos da vitrine: ${i.nome}`} onClick={() => setVitrineItem(i)}>Fotos da vitrine</Button>}
                   <Button small variant="secondary" onClick={() => void abrir(i)}>
                     Editar
                   </Button>
@@ -232,17 +255,19 @@ export default function Itens() {
         />
       </Card>
 
+      {vitrinePiloto && vitrineItem && <VitrineEditor key={vitrineItem.id} item={vitrineItem} onClose={() => setVitrineItem(null)} />}
+
       <Modal
         open={editing !== null}
         title={editing && db.itens.some((i) => i.id === editing.id) ? 'Editar Produto' : 'Novo Produto'}
         onClose={() => { if (!carregandoCusto && !saving) setEditing(null) }}
         footer={
-          <div className="flex justify-end gap-2">
+          <div className="flex flex-col gap-2 sm:flex-row sm:justify-end">
             <Button type="button" variant="secondary" disabled={carregandoCusto || saving} onClick={() => setEditing(null)}>
               Cancelar
             </Button>
             <Button type="submit" form="item-form" disabled={saving || carregandoCusto}>
-              {saving ? 'Salvando...' : 'Salvar'}
+              {saving ? 'Salvando...' : podeGerenciarVitrine ? 'Salvar cadastro' : 'Salvar'}
             </Button>
           </div>
         }
@@ -258,6 +283,9 @@ export default function Itens() {
             </div>}
           </form>
         )}
+        {editing && podeGerenciarVitrine && (
+          <ItemVitrine key={editing.id} id={editing.id} nome={editing.nome} salvo={db.itens.some((i) => i.id === editing.id)} />
+        )}
       </Modal>
 
       <ConfirmDialog
@@ -269,8 +297,19 @@ export default function Itens() {
         onCancel={() => setDeleting(null)}
         onConfirm={async () => {
           if (deleting) {
+            if (vitrinePiloto) {
+              const row = (await listVitrine()).find((x) => x.item.id === deleting.id)
+              await saveVitrine({
+                item: row?.item ?? {
+                  id: deleting.id, nome: deleting.nome, descricao: deleting.descricao,
+                  tipo: deleting.categoria, unitCents: deleting.precoUnitario, areaCents: deleting.precoM2,
+                },
+                visible: false, photos: [],
+              })
+            }
             await deleteItem(deleting.id)
             showToast('Item excluído.')
+            void sincronizarSite()
           }
           setDeleting(null)
         }}
@@ -278,3 +317,4 @@ export default function Itens() {
     </div>
   )
 }
+
