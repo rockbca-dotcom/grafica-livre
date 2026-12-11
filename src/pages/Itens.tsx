@@ -9,6 +9,7 @@ import {
 } from '../components/ui'
 import { VitrineEditor } from '../features/vitrine/VitrineEditor'
 import { PILOT_ENABLED, listVitrine, saveVitrine } from '../features/vitrine/pilotStore'
+import ItemVitrine, { vitrineAtiva } from '../features/vitrine/ItemVitrine'
 import { formatCents } from '../lib/money'
 import { useAuth } from '../context/AuthContext'
 import { supabase } from '../data/supabaseClient'
@@ -87,6 +88,7 @@ export default function Itens() {
   const vitrinePiloto = PILOT_ENABLED && !cloudMode
   const [vitrineItem, setVitrineItem] = useState<Item | null>(null)
   const podeVerCusto = !cloudMode || role === 'owner'
+  const podeGerenciarVitrine = vitrineAtiva && cloudMode && role === 'owner'
   const { showToast } = useToast()
   const [search, setSearch] = useState('')
   const [editing, setEditing] = useState<Item | null>(null)
@@ -116,11 +118,12 @@ export default function Itens() {
     if (custo !== undefined && (!Number.isSafeInteger(custo) || custo < 0 || custo > 999_999_999_999)) {
       showToast('Informe um custo válido, maior ou igual a zero.', 'error'); return
     }
+    const manterParaFotos = podeGerenciarVitrine && !db.itens.some((i) => i.id === editing.id)
     setSaving(true)
     try {
       await saveItem(editing, podeVerCusto && !erroCusto ? custo : undefined)
-      showToast('Item salvo com sucesso!')
-      setEditing(null)
+      showToast(manterParaFotos ? 'Item salvo. Agora você pode adicionar as fotos.' : 'Item salvo com sucesso!')
+      if (!manterParaFotos) setEditing(null)
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), 'error')
     } finally {
@@ -244,12 +247,12 @@ export default function Itens() {
         title={editing && db.itens.some((i) => i.id === editing.id) ? 'Editar Produto' : 'Novo Produto'}
         onClose={() => { if (!carregandoCusto && !saving) setEditing(null) }}
         footer={
-          <div className="flex justify-end gap-2">
+          <div className="flex flex-col gap-2 sm:flex-row sm:justify-end">
             <Button type="button" variant="secondary" disabled={carregandoCusto || saving} onClick={() => setEditing(null)}>
               Cancelar
             </Button>
             <Button type="submit" form="item-form" disabled={saving || carregandoCusto}>
-              {saving ? 'Salvando...' : 'Salvar'}
+              {saving ? 'Salvando...' : podeGerenciarVitrine ? 'Salvar cadastro' : 'Salvar'}
             </Button>
           </div>
         }
@@ -264,6 +267,9 @@ export default function Itens() {
               <p className="mt-1 text-xs text-slate-500">{erroCusto ? 'Não foi possível consultar o custo. Salvá-lo aqui está indisponível.' : carregandoCusto ? 'Carregando custo…' : 'Visível apenas para a gestão. Não altera o preço de venda.'}</p>
             </div>}
           </form>
+        )}
+        {editing && podeGerenciarVitrine && (
+          <ItemVitrine key={editing.id} id={editing.id} nome={editing.nome} salvo={db.itens.some((i) => i.id === editing.id)} />
         )}
       </Modal>
 
