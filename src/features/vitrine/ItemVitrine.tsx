@@ -1,0 +1,149 @@
+import { useEffect, useRef, useState } from 'react'
+import { Button, inputClass } from '../../components/ui'
+import { useAuth } from '../../context/AuthContext'
+import { supabase } from '../../data/supabaseClient'
+import { decodePhoto, renderPhoto, squareCrop } from './connectedPhoto'
+
+type Foto = { imagem: string; alt: string }
+type Config = { selecionado: boolean; revisao: number; fotos: Foto[] }
+const empty: Config = { selecionado: false, revisao: 0, fotos: [] }
+const envUrl = import.meta.env.VITE_VITRINE_API_URL as string | undefined
+// Conservative opt-in: a dedicated staging deployment may activate it; default builds do not.
+const endpoint = envUrl === 'https://tgxknduihvgpuuxutgpp.supabase.co/functions/v1/vitrine-hml' ? envUrl : ''
+export const vitrineAtiva = Boolean(endpoint)
+
+async function request(itemId: string, signal: AbortSignal, draft?: Config): Promise<Config> {
+  const token = (await supabase?.auth.getSession())?.data.session?.access_token
+  if (!endpoint || !token) throw new Error('Entre com a conta de proprietário para gerenciar a vitrine.')
+  signal.throwIfAborted()
+  const data = await fetch(`${endpoint}?item=${encodeURIComponent(itemId)}`, {
+    method: draft ? 'POST' : 'GET', headers: { Authorization: `Bearer ${token}`, ...(draft ? { 'Content-Type': 'application/json' } : {}) },
+    body: draft ? JSON.stringify(draft) : undefined, credentials: 'omit', cache: 'no-store', redirect: 'error', signal,
+  })
+  const payload = await data.json()
+  if (!data.ok) throw new Error(payload.erro || 'Serviço da vitrine indisponível.')
+  if (!payload.registro) return empty
+  // The write API replies with revision and selection; its successful upload is already in draft.
+  return { ...draft, ...payload.registro } as Config
+}
+
+export default function ItemVitrine({ id, nome, salvo }: { id: string; nome: string; salvo: boolean }) {
+  const { cloudMode, role } = useAuth()
+  const canEdit = vitrineAtiva && cloudMode && role === 'owner'
+  const [draft, setDraft] = useState<Config | null>(null)
+  const [stored, setStored] = useState<Config | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [working, setWorking] = useState(false)
+  const [issue, setIssue] = useState('')
+  const [message, setMessage] = useState('')
+  const [version, setVersion] = useState(0)
+  const [image, setImage] = useState<ImageBitmap | null>(null)
+  const [pos, setPos] = useState(50)
+  const [alt, setAlt] = useState('')
+  const crop = useRef<HTMLCanvasElement>(null)
+  const lifetime = useRef<AbortController | null>(null)
+  useEffect(() => {
+    if (!salvo || !canEdit) return
+    const controller = new AbortController()
+    lifetime.current = controller
+    void request(id, AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)])).then((data) => {
+      if (!controller.signal.aborted) { setDraft(data); setStored(data) }
+    }).catch((error: Error) => {
+      if (!controller.signal.aborted) setIssue(error.message)
+    }).finally(() => {
+      if (!controller.signal.aborted) setLoading(false)
+    })
+    return () => controller.abort()
+  }, [id, salvo, canEdit, version])
+  useEffect(() => {
+    if (image && crop.current) squareCrop(crop.current, image, pos, pos)
+  }, [image, pos])
+  useEffect(() => () => image?.close(), [image])
+
+  if (!canEdit) return null
+  const changed = draft !== stored
+  function reload() {
+    setDraft(null); setLoading(true); setIssue(''); setMessage('')
+    setVersion((value) => value + 1)
+  }
+  async function save() {
+    if (!draft || !lifetime.current || working) return
+    const controller = lifetime.current
+    setWorking(true); setIssue(''); setMessage('')
+    try {
+      const next = await request(id, AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)]), draft)
+      if (controller.signal.aborted) return
+      setDraft(next); setStored(next)
+      setMessage(next.selecionado ? 'Fotos salvas. Item selecionado para a vitrine.' : 'Fotos salvas. Item fora da vitrine.')
+    } catch (error) {
+      if (!controller.signal.aborted) setIssue(error instanceof Error ? error.message : 'Não foi possível salvar as fotos.')
+    } finally {
+      if (!controller.signal.aborted) setWorking(false)
+    }
+  }
+  return (
+    <section aria-label="Fotos na loja" className="mt-5 space-y-3 rounded-lg border border-slate-200 p-4">
+      <h3 className="font-semibold">Fotos na loja</h3>
+      {!salvo ? <p className="text-sm text-slate-600">Salve este item antes de adicionar as fotos.</p>
+        : loading ? <p role="status">Carregando fotos…</p>
+        : !draft ? <><p role="alert">A vitrine não carregou. {issue} O cadastro do item continua disponível.</p><Button type="button" variant="secondary" onClick={reload}>Tentar novamente</Button></>
+        : <>
+          <p className="text-sm text-slate-600">As fotos são salvas separadamente. Alterações aqui não mudam preço, estoque ou custos do item.</p>
+          <label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" className="mt-1" checked={draft.selecionado} disabled={working || !!image} onChange={(e) => setDraft({ ...draft, selecionado: e.target.checked })} />
+            Mostrar este item na vitrine
+          </label>
+          {draft.fotos.length > 0 && <ul className="grid gap-3 sm:grid-cols-3">
+            {draft.fotos.map((photo, index) => <li key={index} className="space-y-2 rounded-lg border border-slate-200 p-2">
+              <img className="aspect-square w-full rounded object-cover" src={photo.imagem} alt={photo.alt || nome} width={1600} height={1600} />
+              <p className="text-xs font-medium">{index === 0 ? 'Foto de capa' : `Foto ${index + 1}`}</p>
+              <div className="flex flex-col gap-2">
+                {index !== 0 && <Button type="button" variant="secondary" disabled={working || !!image} onClick={() => setDraft({ ...draft, fotos: [photo, ...draft.fotos.filter((_, i) => i !== index)] })}>Usar como capa</Button>}
+                <Button type="button" variant="secondary" disabled={working || !!image} onClick={() => setDraft({ ...draft, fotos: draft.fotos.filter((_, i) => i !== index) })}>Remover foto {index + 1}</Button>
+              </div>
+            </li>)}
+          </ul>}
+          {!image && draft.fotos.length < 5 &&
+            <label className="block space-y-1 text-sm font-medium"><span>Adicionar foto (JPG, PNG ou WebP de até 8 MB)</span>
+              <input className={inputClass} type="file" accept="image/jpeg,image/png,image/webp" disabled={working} onChange={async (e) => {
+                const file = e.currentTarget.files?.[0]; e.currentTarget.value = ''
+                if (!file || !lifetime.current) return
+                const controller = lifetime.current
+                setWorking(true); setIssue(''); setMessage('')
+                try {
+                  const decoded = await decodePhoto(file)
+                  if (controller.signal.aborted) decoded.close()
+                  else { setPos(50); setAlt(''); setImage(decoded) }
+                } catch (error) {
+                  if (!controller.signal.aborted) setIssue(error instanceof Error ? error.message : 'Foto inválida.')
+                } finally {
+                  if (!controller.signal.aborted) setWorking(false)
+                }
+              }} />
+            </label>}
+          {image && <div className="space-y-3 rounded-lg bg-slate-50 p-3">
+            <canvas ref={crop} aria-label="Prévia do recorte" className="aspect-square w-full max-w-44 rounded" />
+            <label className="block text-sm">Posição do recorte
+              <input className="block w-full max-w-56" type="range" min={0} max={100} value={pos} onChange={(e) => setPos(+e.target.value)} />
+            </label>
+            <label className="block text-sm">Descrição da foto
+              <input className={inputClass} value={alt} maxLength={120} onChange={(e) => setAlt(e.target.value)} placeholder={nome} />
+            </label>
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <Button type="button" onClick={() => {
+                try {
+                  const imagem = renderPhoto(image, pos)
+                  setDraft({ ...draft, fotos: [...draft.fotos, { imagem, alt: (alt.trim() || nome).slice(0, 120) }] })
+                  setImage(null); setIssue('')
+                } catch (error) { setIssue(error instanceof Error ? error.message : 'Falha ao recortar.') }
+              }}>Usar recorte</Button>
+              <Button type="button" variant="secondary" onClick={() => { setImage(null); setIssue('') }}>Cancelar foto</Button>
+            </div>
+          </div>}
+          {issue && <p role="alert" className="text-sm text-red-700">{issue}</p>}
+          <p role="status" className="text-sm text-slate-600">{message || (changed ? 'Fotos e seleção ainda não salvas.' : '')}</p>
+          <Button type="button" disabled={!changed || working || !!image} onClick={() => void save()}>{working ? 'Aguarde…' : 'Salvar fotos e seleção'}</Button>
+        </>}
+    </section>
+  )
+}
