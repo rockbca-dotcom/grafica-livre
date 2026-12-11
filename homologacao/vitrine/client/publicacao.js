@@ -133,6 +133,27 @@ export function attachPublicacao({area, auth, endpoint}) {
       const {itens}=await ask({modo:"previa"});
       if(here!==requestVersion)return;
       const ul=node("ul",null,"grid");
+      const store=button("Abrir no catálogo da loja",async()=>{
+        store.disabled=true;status.textContent="Buscando os preços atuais…";
+        try{
+          const {itens:fresh}=await ask({modo:"previa"});
+          if(here!==requestVersion)return;
+          if(!fresh.length){status.textContent="Selecione ao menos um item para abrir o catálogo.";return;}
+          // No session token, workspace ID, or unpublished data goes to the storefront.
+          const rows=fresh.slice(0,12).map(({item,capa})=>({
+            id:item.id,nome:item.nome,descricao:item.descricao,categoria:item.categoria,segmento:item.segmento,
+            unit:item.preco_unitario,area:item.preco_m2,
+            capa:capa?{imagem:capa.imagem,alt:capa.alt}:null
+          }));
+          const snapshot=JSON.stringify({expires:Date.now()+15*60*1000,rows});
+          if(snapshot.length>4_100_000)throw Error("O catálogo está grande demais para este teste. Selecione menos produtos e tente novamente.");
+          sessionStorage.setItem("amei.hml.snapshot.v1",snapshot);
+          for(const k of ["cart","favorites","notes"])sessionStorage.removeItem("amei.hml."+k);
+          location.assign("/produtos?homologacao=1");
+        }catch(e){if(here===requestVersion)status.textContent=e.name==="QuotaExceededError"?"O navegador não conseguiu guardar a prévia. Selecione menos produtos.":e.message;}
+        finally{if(here===requestVersion)store.disabled=false;}
+      });
+      const status=node("p");status.setAttribute("role","status");
       for(const x of itens){
         const li=node("li");
         if(x.capa){
@@ -143,7 +164,7 @@ export function attachPublicacao({area, auth, endpoint}) {
         li.append(node("h3",p.nome),node("p",rate?new Intl.NumberFormat("pt-BR",{style:"currency",currency:"BRL"}).format(rate[0]/100)+rate[1]:"Sob consulta"));
         ul.append(li);
       }
-      master.replaceChildren(node("h2","Vitrine compartilhada"),node("p",itens.length?itens.length+" itens selecionados, preços lidos agora.":"Nenhum item selecionado ainda."),ul,button("Voltar",close,"alt"));
+      master.replaceChildren(node("h2","Vitrine compartilhada"),node("p",itens.length?itens.length+" itens selecionados, preços lidos agora.":"Nenhum item selecionado ainda."),ul,...(itens.length?[store,status]:[]),button("Voltar",close,"alt"));
     }catch(e){if(here===requestVersion)master.replaceChildren(node("h2","Vitrine compartilhada"),node("p",e.message),button("Voltar",close,"alt"));}
   }
   return {open,preview,close};
