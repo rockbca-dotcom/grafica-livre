@@ -9,7 +9,7 @@ import {
 } from '../components/ui'
 import { VitrineEditor } from '../features/vitrine/VitrineEditor'
 import { PILOT_ENABLED, listVitrine, saveVitrine } from '../features/vitrine/pilotStore'
-import ItemVitrine, { vitrineAtiva } from '../features/vitrine/ItemVitrine'
+import ItemVitrine, { atualizarCatalogoSite, vitrineAtiva } from '../features/vitrine/ItemVitrine'
 import { formatCents } from '../lib/money'
 import { useAuth } from '../context/AuthContext'
 import { supabase } from '../data/supabaseClient'
@@ -90,7 +90,18 @@ export default function Itens() {
   const podeVerCusto = !cloudMode || role === 'owner'
   const podeGerenciarVitrine = vitrineAtiva && cloudMode && role === 'owner'
   const { showToast } = useToast()
+  const [sincronizandoSite, setSincronizandoSite] = useState(false)
   const [search, setSearch] = useState('')
+  const sincronizarSite = async (manual = false) => {
+    if (!podeGerenciarVitrine || sincronizandoSite) return
+    setSincronizandoSite(true)
+    try {
+      const quantidade = await atualizarCatalogoSite()
+      if (manual) showToast(`Vitrine atualizada: ${quantidade} itens.`)
+    } catch {
+      showToast('A loja não foi atualizada. O cadastro continua salvo. Use Atualizar catálogo do site para tentar novamente.', 'error')
+    } finally { setSincronizandoSite(false) }
+  }
   const [editing, setEditing] = useState<Item | null>(null)
   const [deleting, setDeleting] = useState<Item | null>(null)
   const [saving, setSaving] = useState(false)
@@ -124,6 +135,7 @@ export default function Itens() {
       await saveItem(editing, podeVerCusto && !erroCusto ? custo : undefined)
       showToast(manterParaFotos ? 'Item salvo. Agora você pode adicionar as fotos.' : 'Item salvo com sucesso!')
       if (!manterParaFotos) setEditing(null)
+      void sincronizarSite()
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), 'error')
     } finally {
@@ -140,6 +152,9 @@ export default function Itens() {
           <>
             <SearchBox value={search} onChange={setSearch} placeholder="Buscar produto..." />
             <Button onClick={() => void abrir(novoItem(), true)}>+ Novo Produto</Button>
+            {podeGerenciarVitrine && <Button variant="secondary" disabled={sincronizandoSite} onClick={() => void sincronizarSite(true)}>
+              {sincronizandoSite ? 'Atualizando catálogo…' : 'Atualizar catálogo do site'}
+            </Button>}
           </>
         }
       />
@@ -294,6 +309,7 @@ export default function Itens() {
             }
             await deleteItem(deleting.id)
             showToast('Item excluído.')
+            void sincronizarSite()
           }
           setDeleting(null)
         }}
