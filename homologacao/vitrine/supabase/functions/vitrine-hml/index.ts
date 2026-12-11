@@ -6,7 +6,9 @@ const side=env("SUPABASE_URL");
 const service=env("SUPABASE_SERVICE_ROLE_KEY");
 const origin=env("VITRINE_PILOT_ORIGIN") || "https://grafica-amei-vitrine-previa.vercel.app";
 // Never accept hostnames or secrets from an HTTP request.
-const habilitado = !!(prod && publicKey && side && service) && prod!==side && prod=== "https://apmecmuthcxssitoghse.supabase.co";
+const integratedOrigin=env("VITRINE_PAINEL_ORIGIN");
+const extraOrigins = /^https:\/\/[a-z0-9.-]+$/i.test(integratedOrigin) ? [integratedOrigin] : [];
+const habilitado = !!(prod && publicKey && side && service) && side==="https://tgxknduihvgpuuxutgpp.supabase.co" && prod!==side && prod=== "https://apmecmuthcxssitoghse.supabase.co";
 async function call(base:string,path:string,key:string,bearer:string,body?:unknown) {
   const headers:Record<string,string>={apikey:key,Authorization:`Bearer ${bearer}`,Accept:"application/json"};
   if(body)headers["Content-Type"]="application/json";
@@ -20,7 +22,7 @@ async function call(base:string,path:string,key:string,bearer:string,body?:unkno
 const production=(path:string,t:string)=>call(prod,path,publicKey,t);
 const homologation=(path:string,payload?:unknown)=>call(side,path,service,service,payload);
 Deno.serve(createHandler({
-  origin,
+  origin, extraOrigins,
   authorize: async token=>{
     if(!habilitado)throw new Error("Homologação não configurada ou ambiente de origem inválido.");
     const [role,workspace]=await Promise.all([
