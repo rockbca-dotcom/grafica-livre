@@ -7,6 +7,8 @@ import {
   Button, Card, ConfirmDialog, DataTable, EmptyState, Field, Modal,
   MoneyInput, PageHeader, SearchBox, inputClass,
 } from '../components/ui'
+import { VitrineEditor } from '../features/vitrine/VitrineEditor'
+import { PILOT_ENABLED, listVitrine, saveVitrine } from '../features/vitrine/pilotStore'
 import { formatCents } from '../lib/money'
 import { useAuth } from '../context/AuthContext'
 import { supabase } from '../data/supabaseClient'
@@ -82,6 +84,8 @@ export function ItemFormFields({
 export default function Itens() {
   const { db, saveItem, deleteItem } = useData()
   const { cloudMode, role } = useAuth()
+  const vitrinePiloto = PILOT_ENABLED && !cloudMode
+  const [vitrineItem, setVitrineItem] = useState<Item | null>(null)
   const podeVerCusto = !cloudMode || role === 'owner'
   const { showToast } = useToast()
   const [search, setSearch] = useState('')
@@ -218,7 +222,8 @@ export default function Itens() {
               header: '',
               className: 'text-right whitespace-nowrap',
               render: (i) => (
-                <div className="flex justify-end gap-1.5">
+                <div className="flex flex-wrap justify-end gap-1.5">
+                  {vitrinePiloto && <Button small variant="secondary" aria-label={`Fotos da vitrine: ${i.nome}`} onClick={() => setVitrineItem(i)}>Fotos da vitrine</Button>}
                   <Button small variant="secondary" onClick={() => void abrir(i)}>
                     Editar
                   </Button>
@@ -231,6 +236,8 @@ export default function Itens() {
           ]}
         />
       </Card>
+
+      {vitrinePiloto && vitrineItem && <VitrineEditor key={vitrineItem.id} item={vitrineItem} onClose={() => setVitrineItem(null)} />}
 
       <Modal
         open={editing !== null}
@@ -269,6 +276,16 @@ export default function Itens() {
         onCancel={() => setDeleting(null)}
         onConfirm={async () => {
           if (deleting) {
+            if (vitrinePiloto) {
+              const row = (await listVitrine()).find((x) => x.item.id === deleting.id)
+              await saveVitrine({
+                item: row?.item ?? {
+                  id: deleting.id, nome: deleting.nome, descricao: deleting.descricao,
+                  tipo: deleting.categoria, unitCents: deleting.precoUnitario, areaCents: deleting.precoM2,
+                },
+                visible: false, photos: [],
+              })
+            }
             await deleteItem(deleting.id)
             showToast('Item excluído.')
           }
@@ -278,3 +295,4 @@ export default function Itens() {
     </div>
   )
 }
+
