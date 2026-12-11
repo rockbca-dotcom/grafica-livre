@@ -8,6 +8,7 @@ type Registro = { item_id: string; fotos: Foto[]; selecionado: boolean; revisao:
 type Item = { id: string; [key: string]: unknown };
 export type Dependencias = {
   origin: string;
+  extraOrigins?: readonly string[];
   authorize: (token: string) => Promise<string | null>;
   items: (token: string, ids: string[]) => Promise<Item[]>;
   get: (workspace: string, item?: string, onlySelected?: boolean) => Promise<Registro[]>;
@@ -70,13 +71,14 @@ export function createHandler(deps: Dependencias) {
       "Content-Type":"application/json; charset=utf-8","Cache-Control":"private, no-store",
       "Referrer-Policy":"no-referrer","Vary":"Origin",
     });
-    if (origin===deps.origin) {
-      headers.set("Access-Control-Allow-Origin",deps.origin);
+    const allowed = origin !== null && (origin === deps.origin || deps.extraOrigins?.includes(origin) === true);
+    if (allowed) {
+      headers.set("Access-Control-Allow-Origin",origin);
       headers.set("Access-Control-Allow-Headers","authorization,content-type");
       headers.set("Access-Control-Allow-Methods","GET,POST,OPTIONS");
     }
     const send=(status:number,body:unknown)=>new Response(JSON.stringify(body),{status,headers});
-    if(origin && origin!==deps.origin) return send(403,{erro:"Origem não autorizada."});
+    if(origin && !allowed) return send(403,{erro:"Origem não autorizada."});
     if(req.method==="OPTIONS") return new Response(null,{status:204,headers});
     if(req.method!=="GET"&&req.method!=="POST") return send(405,{erro:"Método não permitido."});
     const bearer=req.headers.get("Authorization")?.match(/^Bearer ([A-Za-z0-9._-]{60,6000})$/)?.[1];
