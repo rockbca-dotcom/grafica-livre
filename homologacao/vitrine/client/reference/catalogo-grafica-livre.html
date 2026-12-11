@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src https://apmecmuthcxssitoghse.supabase.co; img-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Catálogo do sistema · Gráfica Livre</title>
+<link rel="stylesheet" href="/catalogo-live.css">
+<script type="module" src="/catalogo-live.js"></script>
+</head>
+<body>
+<header class="mast"><a href="/painel-vitrine.html">Painel piloto</a><span>GRÁFICA LIVRE</span></header>
+<main>
+  <p class="badge">Homologação · consulta direta</p>
+  <h1>Catálogo do Gráfica Livre</h1>
+  <p class="summary">Consulte produtos e serviços do sistema em tempo real. Esta tela não altera cadastros nem publica itens na vitrine.</p>
+  <p id="notice" role="status" aria-live="polite"></p>
+  <section id="login" class="sheet">
+    <h2>Entrar com a conta de gestão</h2>
+    <p>Use o mesmo e-mail e senha do Gráfica Livre. A consulta é restrita ao proprietário do espaço.</p>
+    <form id="access" method="post">
+      <label>E-mail <input name="email" type="email" autocomplete="username" required maxlength="254"></label>
+      <label>Senha <input name="password" type="password" autocomplete="current-password" required maxlength="1000"></label>
+      <button id="enter" type="submit">Entrar e consultar</button>
+    </form>
+  </section>
+  <section id="catalog" hidden class="sheet">
+    <div class="top"><div><h2>Produtos e serviços</h2><p id="source"></p></div><div class="actions">
+      <button id="refresh" type="button">Atualizar consulta</button><button id="leave" class="alt" type="button">Sair</button>
+    </div></div>
+    <div class="search">
+      <label>Buscar por nome ou descrição<input id="query" type="search" maxlength="120" placeholder="Ex.: Caneca"></label>
+      <label>Tipo<select id="type"><option value="">Todos</option><option value="produto">Produto</option><option value="servico">Serviço</option></select></label>
+    </div>
+    <p id="total" aria-live="polite"></p>
+    <ul id="results" class="grid"></ul>
+    <div class="pagination" id="pages" hidden>
+      <button id="previous" type="button" class="alt">Anterior</button>
+      <span id="page"></span>
+      <button id="next" type="button" class="alt">Próxima</button>
+    </div>
+  </section>
+</main>
+</body></html>

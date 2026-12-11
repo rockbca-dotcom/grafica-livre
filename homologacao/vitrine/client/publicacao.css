@@ -1,0 +1,7 @@
+.vitrine-photo{width:100%;height:auto;border-radius:8px}
+.vitrine-crop{max-width:240px;width:100%;height:auto;display:block;border-radius:8px}
+.vitrine-choice{display:flex;gap:10px;align-items:center;margin:12px 0;font-weight:650}
+.vitrine-choice input{width:20px;min-width:20px;min-height:20px;margin:0;accent-color:#39268f}
+.vitrine-crop-box{display:grid;gap:12px}
+section[aria-label="Vitrine compartilhada"]>button, section[aria-label="Vitrine compartilhada"]>label,
+section[aria-label="Vitrine compartilhada"]>ul{margin-top:12px}
