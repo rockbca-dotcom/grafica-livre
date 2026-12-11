@@ -1,0 +1,7 @@
+{
+  "routes": [
+    {"src":"/(.*)","headers":{"X-Robots-Tag":"noindex, nofollow","Referrer-Policy":"strict-origin-when-cross-origin"},"continue":true},
+    {"handle":"filesystem"},
+    {"src":"/(?:produtos|produto/[^/]+|categoria/[^/]+|colecao/[^/]+|favoritos|carrinho|finalizar|busca|canecas-personalizadas|grafica-em-catu-ba|grafica-em-lauro-de-freitas|brindes-corporativos|como-comprar|envio-de-arte|perguntas-frequentes|contato|sobre|condicoes-comerciais|politica-de-privacidade|camisas-personalizadas|camisa-sublimacao-total)/?","dest":"/index.html"}
+  ]
+}
