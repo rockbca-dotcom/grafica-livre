@@ -9,8 +9,19 @@ type Config = { selecionado: boolean; revisao: number; fotos: Foto[] }
 const empty: Config = { selecionado: false, revisao: 0, fotos: [] }
 const envUrl = import.meta.env.VITE_VITRINE_API_URL as string | undefined
 // Conservative opt-in: a dedicated staging deployment may activate it; default builds do not.
-const endpoint = envUrl === 'https://tgxknduihvgpuuxutgpp.supabase.co/functions/v1/vitrine-hml' ? envUrl : ''
+const endpoint = envUrl === 'https://tgxknduihvgpuuxutgpp.supabase.co/functions/v1/catalogo-site' ? envUrl : ''
 export const vitrineAtiva = Boolean(endpoint)
+export async function atualizarCatalogoSite(): Promise<number> {
+  const token = (await supabase?.auth.getSession())?.data.session?.access_token
+  if (!endpoint || !token) throw new Error('Entre com a conta de proprietário para atualizar a loja.')
+  const r = await fetch(endpoint+'?modo=sync', {
+    method:'POST',headers:{Authorization:'Bearer '+token},credentials:'omit',cache:'no-store',
+    redirect:'error',signal:AbortSignal.timeout(22_000)
+  })
+  const json = await r.json()
+  if (!r.ok || !Number.isSafeInteger(json.quantidade)) throw new Error('Não foi possível atualizar a loja agora.')
+  return json.quantidade
+}
 
 async function request(itemId: string, signal: AbortSignal, draft?: Config): Promise<Config> {
   const token = (await supabase?.auth.getSession())?.data.session?.access_token
@@ -74,7 +85,7 @@ export default function ItemVitrine({ id, nome, salvo }: { id: string; nome: str
       const next = await request(id, AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)]), draft)
       if (controller.signal.aborted) return
       setDraft(next); setStored(next)
-      setMessage(next.selecionado ? 'Fotos salvas. Item selecionado para a vitrine.' : 'Fotos salvas. Item fora da vitrine.')
+      setMessage(next.selecionado ? 'Fotos salvas. Capa liberada no site.' : 'Fotos salvas. Capa não exibida no site.')
     } catch (error) {
       if (!controller.signal.aborted) setIssue(error instanceof Error ? error.message : 'Não foi possível salvar as fotos.')
     } finally {
@@ -88,10 +99,10 @@ export default function ItemVitrine({ id, nome, salvo }: { id: string; nome: str
         : loading ? <p role="status">Carregando fotos…</p>
         : !draft ? <><p role="alert">A vitrine não carregou. {issue} O cadastro do item continua disponível.</p><Button type="button" variant="secondary" onClick={reload}>Tentar novamente</Button></>
         : <>
-          <p className="text-sm text-slate-600">As fotos são salvas separadamente. Alterações aqui não mudam preço, estoque ou custos do item.</p>
+          <p className="text-sm text-slate-600">A loja lista o item mesmo sem foto. Salve as fotos aqui e marque a capa para exibição. O cadastro e o estoque não são alterados por esta seção.</p>
           <label className="flex items-start gap-2 text-sm">
             <input type="checkbox" className="mt-1" checked={draft.selecionado} disabled={working || !!image} onChange={(e) => setDraft({ ...draft, selecionado: e.target.checked })} />
-            Mostrar este item na vitrine
+            Exibir capa no site
           </label>
           {draft.fotos.length > 0 && <ul className="grid gap-3 sm:grid-cols-3">
             {draft.fotos.map((photo, index) => <li key={index} className="space-y-2 rounded-lg border border-slate-200 p-2">
@@ -133,7 +144,7 @@ export default function ItemVitrine({ id, nome, salvo }: { id: string; nome: str
               <Button type="button" onClick={() => {
                 try {
                   const imagem = renderPhoto(image, pos)
-                  setDraft({ ...draft, fotos: [...draft.fotos, { imagem, alt: (alt.trim() || nome).slice(0, 120) }] })
+                  setDraft({ ...draft, selecionado: draft.fotos.length === 0 ? true : draft.selecionado, fotos: [...draft.fotos, { imagem, alt: (alt.trim() || nome).slice(0, 120) }] })
                   setImage(null); setIssue('')
                 } catch (error) { setIssue(error instanceof Error ? error.message : 'Falha ao recortar.') }
               }}>Usar recorte</Button>
