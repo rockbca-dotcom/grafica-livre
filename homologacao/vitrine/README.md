@@ -22,3 +22,15 @@ Não publica na loja oficial, não configura DNS e não é sincronização agend
 Em **Vitrine compartilhada → Abrir no catálogo da loja**, o painel relê os preços e leva somente os itens selecionados e suas capas para a mesma aba. A cópia temporária não inclui credenciais nem identificador do workspace; ao voltar ao painel, ela é removida. Em um recarregamento após 15 minutos, é necessário abrir novamente pelo painel. O carrinho de teste não se mistura com o catálogo de exemplo. Os botões de WhatsApp da prévia abrem uma tela de simulação local e não enviam mensagens.
 
 Para recompor a implantação, sobreponha `storefront-overlay/client/` e `storefront-overlay/public/` à adaptação Vite da exportação do Firefly. Faça o build com `VITE_VITRINE_PILOTO=1`, acrescente a saída de `client/prepare.py`, e use `storefront-overlay/vercel.json` no projeto já protegido da Vercel. Para testar ponta a ponta localmente, use `CONNECTED_STOREFRONT=1` com `tests/browser.mjs` e sirva tanto os arquivos do painel de teste como os do build Vite na mesma origem. A integração pública, revisão das imagens licenciadas e DNS não fazem parte desta entrega.
+
+## Gestão sem página adicional
+
+Na tela de produtos e serviços, a edição do item inclui **Fotos na loja**. O proprietário usa a sessão que já tem; novos produtos/serviços precisam ser salvos para adquirir um ID reconhecido antes de aceitar fotos. Salvar o cadastro e salvar a vitrine são operações independentes: indisponibilidade do armazenamento não bloqueia o cadastro. A API da vitrine continua usando somente leituras do sistema original para autorizar e projetar os itens; as fotos e a seleção ficam no ambiente separado. Este painel grava a mesma seleção que a vitrine protegida já lê.
+
+A funcionalidade vem desligada: só ativar `VITE_VITRINE_API_URL` em um ambiente especificamente aprovado, com o endereço da função no projeto de homologação separado. Configure `VITRINE_PAINEL_ORIGIN` na função para permitir a origem HTTPS exata desse painel sem retirar o acesso da prévia existente. Não configurar na produção antes de revisão. Não há nova migração no banco do Gráfica Livre.
+
+Antes de ligar a loja pública, definir e habilitar um catálogo separado contendo apenas dados comerciais aprovados. O comprador não deve consultar o banco interno nem precisar do login de gestão. Não vincular DNS ou trocar a loja atual nesta fase.
+
+### Testar as fotos na tela de gestão
+
+Copie `tests/native/vitrine-native-test.{html,tsx}` temporariamente para a raiz da aplicação, em uma cópia local. Inicie Vite na porta 4398 com `VITE_VITRINE_API_URL` igual à função do projeto separado, `VITE_SUPABASE_URL=https://bbbbbbbbbbbbbbbbbbbb.supabase.co` e `VITE_SUPABASE_ANON_KEY=synthetic_testing_only`. Execute `tests/native/browser.cjs` com Playwright e uma imagem PNG de pelo menos 400 px (`PHOTO_FIXTURE`). O teste intercepta as duas APIs; não use credenciais reais. Ele cobre upload, recorte, gravação, leitura em uma segunda sessão, proprietário vs. membro, indisponibilidade e independência do formulário principal.
