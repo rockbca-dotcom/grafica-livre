@@ -23,9 +23,11 @@ const handler=createHandler({origin:root,
  },
 });
 const b=await chromium.launch({executablePath:process.env.CHROME_BINARY,headless:true,args:['--no-sandbox']});
+ 
 try {
  const enter=async(width)=>{
   const p=await b.newPage({viewport:{width,height:900},reducedMotion:'reduce'});
+  p.setDefaultTimeout(8500);
   p.on('pageerror',e=>{throw e});
   await p.route(system+'/**',async route=>{
    const r=route.request(), url=new URL(r.url()), paths=['/auth/v1/token','/rest/v1/rpc/current_workspace_role','/rest/v1/itens','/auth/v1/logout'];
@@ -62,10 +64,52 @@ try {
  const rendered=desk.getByRole('region',{name:'Vitrine compartilhada'});
  await rendered.getByText(/49,00/).waitFor();
  await rendered.getByRole('img',{name:'Caneca teste'}).waitFor();
- await desk.getByRole('button',{name:'Fotos e seleção: Caneca teste'}).click();
- await desk.getByLabel('Mostrar na vitrine de homologação').uncheck();
- await desk.getByRole('button',{name:'Salvar na homologação'}).click();
- await desk.getByText('Alterações salvas na homologação compartilhada.',{exact:true}).waitFor();
+ if (process.env.CONNECTED_STOREFRONT === "1") {
+  const external=[];
+  const watch = ctx => ctx.on("request",r=>{if(r.url().includes("wa.me")||r.url().includes("whatsapp.com"))external.push(r.url());});
+  const storefront=await enter(390);
+  watch(storefront.context());
+  await storefront.getByRole("button",{name:"Vitrine compartilhada"}).click();
+  await storefront.getByRole("button",{name:"Abrir no catálogo da loja"}).click();
+  await storefront.waitForURL("**/produtos?homologacao=1");
+  await storefront.getByText(/Produtos selecionados do Gráfica Livre/).waitFor();
+  assert.equal(await storefront.getByText("Criação de arte gráfica",{exact:true}).count(),0);
+  assert.equal(await storefront.evaluate(()=>sessionStorage.getItem("amei.hml.snapshot.v1").includes("a".repeat(100))),false);
+  await storefront.getByRole("link",{name:"Caneca teste",exact:true}).last().click();
+  await storefront.getByRole("heading",{name:"Caneca teste",exact:true,level:1}).waitFor();
+  assert.ok(await storefront.locator('img[src^="data:image/webp;base64,"]').first().evaluate(el=>el.complete&&el.naturalWidth===1600));
+  await storefront.getByRole("radio",{name:"Já possuo a arte pronta"}).check();
+  await storefront.locator("#f-quantidade").fill("1");
+  const [simulation]=await Promise.all([storefront.waitForEvent("popup"),storefront.getByRole("button",{name:"Solicitar pelo WhatsApp"}).click()]);
+  await simulation.getByText("Nenhuma mensagem foi enviada.").waitFor();
+  assert.match(await simulation.locator("pre").innerText(),/Caneca teste/);
+  assert.match(await simulation.locator("pre").innerText(),/49,00/);
+  assert.match(simulation.url(),/\/whatsapp-teste.html$/);
+  await simulation.close();
+  await storefront.getByRole("button",{name:"Adicionar ao carrinho",exact:true}).click();
+  await storefront.getByRole("link",{name:"Finalizar",exact:true}).click();
+  await storefront.waitForURL("**/finalizar");
+  assert.match(await storefront.locator("main").innerText(),/Caneca teste/);
+  assert.equal(await storefront.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+  await storefront.getByRole("link",{name:"Voltar ao painel da vitrine"}).click();
+  assert.equal(await storefront.evaluate(()=>sessionStorage.getItem("amei.hml.snapshot.v1")),null);
+  assert.equal(external.length,0);
+  await desk.getByRole("button",{name:"Abrir no catálogo da loja"}).click();
+  await desk.waitForURL("**/produtos?homologacao=1");
+  await desk.getByRole("link",{name:"Caneca teste",exact:true}).last().waitFor();
+  assert.equal(await desk.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+  await desk.evaluate(()=>{const k="amei.hml.snapshot.v1",s=JSON.parse(sessionStorage.getItem(k));s.expires=0;sessionStorage.setItem(k,JSON.stringify(s));});
+  await desk.reload();
+  await desk.getByText(/A prévia expirou/).waitFor();
+  assert.equal(await desk.getByRole("link",{name:"Caneca teste",exact:true}).count(),0);
+  assert.equal(await desk.getByText("Criação de arte gráfica",{exact:true}).count(),0);
+  console.log("Catálogo conectado: foto e preço corretos em 390 e 1440 px, orçamento e carrinho locais, sem credencial, redirecionamento externo ou dados de exemplo.");
+ }
+ const manager=process.env.CONNECTED_STOREFRONT === "1"?await enter(1440):desk;
+ await manager.getByRole('button',{name:'Fotos e seleção: Caneca teste'}).click();
+ await manager.getByLabel('Mostrar na vitrine de homologação').uncheck();
+ await manager.getByRole('button',{name:'Salvar na homologação'}).click();
+ await manager.getByText('Alterações salvas na homologação compartilhada.',{exact:true}).waitFor();
  await mobile.getByRole('button',{name:'Vitrine compartilhada'}).click();
  await mobile.getByText('Nenhum item selecionado ainda.',{exact:true}).waitFor();
  console.log('Navegador 390 + 1440: envio, corte, aprovação, foto entre sessões independentes, preço atualizado e ocultação (serviços simulados).');
