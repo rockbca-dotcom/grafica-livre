@@ -13,14 +13,14 @@ async function req(base:string, path:string, key:string, jwt:string, options:Req
   if(!r.ok)throw Object.assign(new Error("Não consegui consultar o catálogo."),{http:r.status});
   return r.status===204?null:r.json();
 }
-async function limitBody(r: Request){
+async function limitBody(r: Request, maxBytes = 1700000){
   if(!r.body) throw new Error("Sem conteúdo de foto");
   const rd=r.body.getReader(), decoder=new TextDecoder();
   let used=0, body="";
   for (;;) {
     const c=await rd.read(); if(c.done) break;
     used+=c.value.byteLength;
-    if(used>1700000){await rd.cancel();throw Object.assign(new Error("Arquivo excede o limite."),{http:413});}
+    if(used>maxBytes){await rd.cancel();throw Object.assign(new Error("Arquivo excede o limite."),{http:413});}
     body+=decoder.decode(c.value,{stream:true});
   }
   return body+decoder.decode();
@@ -67,6 +67,34 @@ Deno.serve(async r=>{
       req(SIDE,"/rest/v1/amei_catalogo_site?singleton=eq.true&select=workspace_id",srv,srv),
     ]);
     if(role!=="owner"||typeof workspace!=="string"||workspace!==setup[0]?.workspace_id)return reply(403,{erro:"Ação restrita ao proprietário da Gráfica Amei."});
+    if(mode==="visibilidade"){
+      const filter = "/rest/v1/amei_vitrine_selecao?workspace_id=eq."+workspace;
+      if(r.method==="GET"){
+        const visiveis = await req(SIDE,filter+"&select=item_id&order=item_id.asc",srv,srv,{headers:{Range:"0-999"}});
+        if(!Array.isArray(visiveis)||visiveis.length>=1000)return reply(409,{erro:"Não foi possível carregar toda a seleção."});
+        return reply(200,{visiveis:visiveis.map(row=>row.item_id)});
+      }
+      if(r.method!=="POST")return reply(405,{erro:"Operação inválida."});
+      const id=url.searchParams.get("item")||"";
+      if(!uuid.test(id))return reply(400,{erro:"Item inválido."});
+      if(!r.body)return reply(400,{erro:"Seleção inválida."});
+      const body=await limitBody(r,128);
+      let visivel:unknown;
+      try { visivel=JSON.parse(body)?.visivel; } catch { return reply(400,{erro:"Seleção inválida."}); }
+      if(typeof visivel!=="boolean")return reply(400,{erro:"Seleção inválida."});
+      const q=new URLSearchParams({select:"id",id:"eq."+id,user_id:"eq."+workspace,categoria:"in.(produto,servico)"});
+      const fonte=await req(SOURCE,"/rest/v1/itens?"+q,pub,bearer);
+      if(!Array.isArray(fonte)||fonte.length!==1)return reply(404,{erro:"Item não encontrado no catálogo da gráfica."});
+      if(!visivel){
+        await req(SIDE,filter+"&item_id=eq."+id,srv,srv,{method:"DELETE",headers:{Prefer:"return=minimal"}});
+      }else{
+        await req(SIDE,"/rest/v1/amei_vitrine_selecao",srv,srv,{
+          method:"POST",headers:{Prefer:"resolution=ignore-duplicates,return=minimal"},
+          body:JSON.stringify({workspace_id:workspace,item_id:id})
+        });
+      }
+      return reply(200,{item:id,visivel});
+    }
     if(mode==="sync"&&r.method==="POST"){
       const q = new URLSearchParams({select:"id,nome,categoria,segmento,preco_unitario,preco_m2",user_id:"eq."+workspace,categoria:"in.(produto,servico)",order:"nome.asc,id.asc"});
       const rows=await req(SOURCE,"/rest/v1/itens?"+q,pub,bearer,{headers:{Range:"0-999"}});
