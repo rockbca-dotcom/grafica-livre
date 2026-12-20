@@ -23,6 +23,37 @@ export async function atualizarCatalogoSite(): Promise<number> {
   return json.quantidade
 }
 
+async function visibilidade(signal: AbortSignal, item?: { id: string; visivel: boolean }) {
+  const token = (await supabase?.auth.getSession())?.data.session?.access_token
+  if (!endpoint || !token) throw new Error('Entre com a conta de proprietário para gerenciar a vitrine.')
+  signal.throwIfAborted()
+  const query = new URLSearchParams({ modo: 'visibilidade' })
+  if (item) query.set('item', item.id)
+  const response = await fetch(`${endpoint}?${query}`, {
+    method: item ? 'POST' : 'GET',
+    headers: { Authorization: `Bearer ${token}`, ...(item ? { 'Content-Type': 'application/json' } : {}) },
+    body: item ? JSON.stringify({ visivel: item.visivel }) : undefined,
+    credentials: 'omit', cache: 'no-store', redirect: 'error', signal,
+  })
+  if (!response.ok) throw new Error('Não foi possível confirmar a visibilidade na vitrine.')
+  return response.json()
+}
+
+export async function listarVisiveis(signal: AbortSignal): Promise<Set<string>> {
+  const data = await visibilidade(signal)
+  if (!Array.isArray(data.visiveis) || data.visiveis.some((id: unknown) => typeof id !== 'string')) {
+    throw new Error('Não foi possível carregar a seleção da vitrine.')
+  }
+  return new Set(data.visiveis)
+}
+
+export async function salvarVisibilidade(id: string, visivel: boolean) {
+  const data = await visibilidade(AbortSignal.timeout(14_000), { id, visivel })
+  if (data.item !== id || data.visivel !== visivel) {
+    throw new Error('A seleção da vitrine não foi confirmada.')
+  }
+}
+
 async function request(itemId: string, signal: AbortSignal, draft?: Config): Promise<Config> {
   const token = (await supabase?.auth.getSession())?.data.session?.access_token
   if (!endpoint || !token) throw new Error('Entre com a conta de proprietário para gerenciar a vitrine.')
@@ -99,7 +130,7 @@ export default function ItemVitrine({ id, nome, salvo }: { id: string; nome: str
         : loading ? <p role="status">Carregando fotos…</p>
         : !draft ? <><p role="alert">A vitrine não carregou. {issue} O cadastro do item continua disponível.</p><Button type="button" variant="secondary" onClick={reload}>Tentar novamente</Button></>
         : <>
-          <p className="text-sm text-slate-600">A loja lista o item mesmo sem foto. Salve as fotos aqui e marque a capa para exibição. O cadastro e o estoque não são alterados por esta seção.</p>
+          <p className="text-sm text-slate-600">Se o item estiver visível na vitrine, ele pode aparecer mesmo sem foto. Este controle muda só a capa, não a visibilidade do item.</p>
           <label className="flex items-start gap-2 text-sm">
             <input type="checkbox" className="mt-1" checked={draft.selecionado} disabled={working || !!image} onChange={(e) => setDraft({ ...draft, selecionado: e.target.checked })} />
             Exibir capa no site

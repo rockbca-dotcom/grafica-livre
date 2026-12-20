@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import type { Item } from '../types'
 import { useData } from '../context/DataContext'
@@ -9,7 +9,7 @@ import {
 } from '../components/ui'
 import { VitrineEditor } from '../features/vitrine/VitrineEditor'
 import { PILOT_ENABLED, listVitrine, saveVitrine } from '../features/vitrine/pilotStore'
-import ItemVitrine, { atualizarCatalogoSite, vitrineAtiva } from '../features/vitrine/ItemVitrine'
+import ItemVitrine, { atualizarCatalogoSite, listarVisiveis, salvarVisibilidade, vitrineAtiva } from '../features/vitrine/ItemVitrine'
 import { formatCents } from '../lib/money'
 import { useAuth } from '../context/AuthContext'
 import { supabase } from '../data/supabaseClient'
@@ -92,6 +92,52 @@ export default function Itens() {
   const { showToast } = useToast()
   const [sincronizandoSite, setSincronizandoSite] = useState(false)
   const [search, setSearch] = useState('')
+  const [visiveis, setVisiveis] = useState<Set<string> | null>(null)
+  const [erroVitrine, setErroVitrine] = useState(false)
+  const [versaoVitrine, setVersaoVitrine] = useState(0)
+  const [alterandoVitrine, setAlterandoVitrine] = useState<string | null>(null)
+  const alteracaoEmCurso = useRef(false)
+
+  useEffect(() => {
+    if (!podeGerenciarVitrine) return
+    const ctrl = new AbortController()
+    void listarVisiveis(AbortSignal.any([ctrl.signal, AbortSignal.timeout(12_000)])).then((lista) => {
+      if (!ctrl.signal.aborted) setVisiveis(lista)
+    }).catch(() => {
+      if (!ctrl.signal.aborted) setErroVitrine(true)
+    })
+    return () => ctrl.abort()
+  }, [podeGerenciarVitrine, versaoVitrine])
+
+  const recarregarVitrine = () => {
+    setVisiveis(null)
+    setErroVitrine(false)
+    setVersaoVitrine((v) => v + 1)
+  }
+
+  const alternarVitrine = async (item: Item) => {
+    if (!podeGerenciarVitrine || !visiveis || alteracaoEmCurso.current) return
+    const visivel = !visiveis.has(item.id)
+    alteracaoEmCurso.current = true
+    setAlterandoVitrine(item.id)
+    try {
+      await salvarVisibilidade(item.id, visivel)
+      setVisiveis((prev) => {
+        const next = new Set(prev)
+        if (visivel) next.add(item.id)
+        else next.delete(item.id)
+        return next
+      })
+      showToast(visivel ? 'Item marcado para exibir na vitrine.' : 'Item ocultado da vitrine.')
+    } catch {
+      showToast('A alteração não foi confirmada. Confira o status antes de tentar novamente.', 'error')
+      recarregarVitrine()
+    } finally {
+      alteracaoEmCurso.current = false
+      setAlterandoVitrine(null)
+    }
+  }
+
   const sincronizarSite = async (manual = false) => {
     if (!podeGerenciarVitrine || sincronizandoSite) return
     setSincronizandoSite(true)
@@ -159,6 +205,14 @@ export default function Itens() {
         }
       />
 
+      {podeGerenciarVitrine && (
+        <div className="mb-3 text-sm text-slate-600">
+          Clique em <strong>Visível</strong> ou <strong>Oculto</strong> para escolher o que aparece na vitrine. Itens novos começam ocultos. O cadastro, os preços e o PDV não mudam.
+          {erroVitrine && <p role="alert" className="mt-2">
+            Não foi possível carregar a visibilidade. <Button small variant="secondary" onClick={recarregarVitrine}>Tentar novamente</Button>
+          </p>}
+        </div>
+      )}
       <Card>
         <DataTable
           rows={db.itens}
@@ -185,6 +239,22 @@ export default function Itens() {
                 </div>
               ),
             },
+            ...(podeGerenciarVitrine ? [{
+              key: 'vitrine',
+              header: 'Vitrine',
+              render: (i: Item) => {
+                if (!visiveis) return <span className="text-xs text-slate-500">{erroVitrine ? 'Indisponível' : 'Carregando…'}</span>
+                const visivel = visiveis.has(i.id)
+                return (
+                  <button type="button" aria-label={`Exibir ${i.nome} na vitrine`} aria-pressed={visivel}
+                    disabled={alterandoVitrine !== null}
+                    onClick={() => void alternarVitrine(i)}
+                    className={`rounded-md px-2.5 py-1.5 text-xs font-semibold focus-visible:outline-2 focus-visible:outline-violet-600 disabled:opacity-60 ${visivel ? 'bg-emerald-50 text-emerald-800 hover:bg-emerald-100' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}`}>
+                    {alterandoVitrine === i.id ? 'Salvando…' : visivel ? 'Visível' : 'Oculto'}
+                  </button>
+                )
+              },
+            }] : []),
             {
               key: 'categoria',
               header: 'Tipo',

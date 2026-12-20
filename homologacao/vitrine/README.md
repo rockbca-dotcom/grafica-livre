@@ -34,3 +34,29 @@ Antes de ligar a loja pública, definir e habilitar um catálogo separado conten
 ### Testar as fotos na tela de gestão
 
 Copie `tests/native/vitrine-native-test.{html,tsx}` temporariamente para a raiz da aplicação, em uma cópia local. Inicie Vite na porta 4398 com `VITE_VITRINE_API_URL` igual à função do projeto separado, `VITE_SUPABASE_URL=https://bbbbbbbbbbbbbbbbbbbb.supabase.co` e `VITE_SUPABASE_ANON_KEY=synthetic_testing_only`. Execute `tests/native/browser.cjs` com Playwright e uma imagem PNG de pelo menos 400 px (`PHOTO_FIXTURE`). O teste intercepta as duas APIs; não use credenciais reais. Ele cobre upload, recorte, gravação, leitura em uma segunda sessão, proprietário vs. membro, indisponibilidade e independência do formulário principal.
+
+## Selecionar itens da vitrine pública
+
+Em **Produtos → Vitrine**, o proprietário alterna **Visível/Oculto** por item.
+É uma ação independente de **PDV**, **Editar**, **Excluir** e **Exibir capa no site**.
+A seleção é salva separadamente, e atualizar o catálogo não desfaz as escolhas.
+Os itens que já aparecem não somem quando o controle é instalado: por padrão,
+a primeira instalação mantém a seleção dos itens que já estão no catálogo público. Itens novos começam ocultos até o proprietário incluí-los. A vitrine atual
+recarrega a lista pública ao abrir a página; consultas em cache podem levar até
+30 segundos para atualizar a lista e 60 segundos para deixar de servir uma capa.
+
+Para publicar, após aprovação: conferir o catálogo público atual; aplicar
+`publicacao/backend/visibilidade.sql` **apenas** no projeto da vitrine separado,
+depois de `catalogo.sql`; publicar a versão revisada de `catalogo-site.ts` nesse
+mesmo projeto; finalmente implantar o painel. Não reaplicar a versão anterior
+das funções SQL por cima da migração. O botão só deve ser apresentado como ativo
+depois de a API confirmar a leitura para o proprietário. Não gravar no banco
+do Gráfica Livre nem trocar domínio. Não altere itens reais na verificação
+pós-implantação sem aprovação específica.
+
+Teste isolado do fluxo (com PGlite instalado fora das dependências do app):
+`node homologacao/vitrine/tests/visibilidade.mjs`.
+Para conferir a tela nativa sem dados reais, execute `tests/native/visibilidade-browser.cjs`
+com Vite em `127.0.0.1:4398` e as mesmas variáveis sintéticas do teste acima, usando a
+URL de `catalogo-site` em `VITE_VITRINE_API_URL`. As chamadas de catálogo e autenticação
+são interceptadas pelo teste.
