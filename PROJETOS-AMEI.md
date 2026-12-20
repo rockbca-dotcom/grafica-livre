@@ -1,6 +1,6 @@
 # Projetos AMEI
 
-A aba Projetos aparece logo abaixo de Faturas para gestores. Permite salvar rascunhos, abrir e exportar fichas JSON no formato do gerador v2, anexar fotos de antes/depois e imprimir a ficha financeira ou de execução. O relatório de execução não inclui preços, despesas, margem nem lucro. As fotos ficam no registro do projeto, com compactação e limite de seis por grupo.
+A aba Projetos aparece logo abaixo de Faturas para gestores. Permite salvar rascunhos, abrir e exportar fichas JSON no formato do gerador v2, anexar fotos de antes/depois e imprimir a ficha financeira ou de execução. O relatório de execução não inclui preços, despesas, margem nem lucro. O pacote em [homologação](homologacao/projetos/README.md) amplia o limite para 12 fotos por grupo, com anexos novos privados e sem regravar as fotos antigas. Em versões anteriores ao pacote, o limite é de seis fotos por grupo.
 
 Ao concluir, o gestor vincula um cliente cadastrado e confirma o vencimento e a forma de pagamento. A fatura entra em aberto, a produção entra como entregue e o custo total vai para Contas a Pagar → Pagas em um único lançamento, sem lançar despesas de valor zero. A interface explicita que só se deve usar essa ação quando as despesas já estiverem pagas; ela não efetua pagamentos. Tudo ocorre na mesma transação e repetir a operação retorna a fatura original. O modo local oferece rascunhos, não faturamento.
 

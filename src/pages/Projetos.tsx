@@ -6,16 +6,28 @@ import { Button, Modal, inputClass } from '../components/ui'
 import { useAuth } from '../context/AuthContext'
 import { useData } from '../context/DataContext'
 import { useToast } from '../context/ToastContext'
-import { abrirProjeto, faturarProjeto, listarProjetos, salvarProjeto } from '../data/projetosApi'
+import { abrirProjeto, faturarProjeto, listarProjetos, mudarEstadoProjeto, salvarProjeto } from '../data/projetosApi'
+import { carregarFotosProjeto } from '../data/fotosProjetoApi'
 import { formatDateBR, todayISO } from '../lib/dates'
 import { formatCents } from '../lib/money'
 import {
-  compactarFoto, custoLinha, custoProjeto, decimalEmCentavos, exportarProjeto, importarProjeto,
+  acaoEstadoProjeto, compactarFoto, custoLinha, custoProjeto, decimalEmCentavos, exportarProjeto, importarProjeto,
   MAX_CUSTOS, MAX_FOTOS, MAX_VALOR, novoCusto, novoProjeto, referenciaProjeto,
 } from '../lib/projetos'
-import type { FotosProjeto, Projeto, ProjetoResumo } from '../lib/projetos'
+import type { AcaoEstadoProjeto, FotosProjeto, Projeto, ProjetoResumo } from '../lib/projetos'
 import type { FormaPagamento } from '../types'
 import './projetos.css'
+
+const mudancas: Record<AcaoEstadoProjeto, { titulo: string; descricao: string; sucesso: string }> = {
+  lixeira: { titulo: 'Mover para a lixeira', descricao: 'O rascunho sai da lista principal, mas a ficha e as fotos ficam guardadas. Você pode restaurar o projeto na Lixeira.', sucesso: 'Projeto movido para a lixeira.' },
+  restaurar: { titulo: 'Restaurar projeto', descricao: 'A ficha e suas fotos voltam à lista de rascunhos.', sucesso: 'Projeto restaurado.' },
+  arquivar: { titulo: 'Arquivar projeto', descricao: 'A ficha sai da lista principal. A fatura e os lançamentos financeiros permanecem exatamente como estão.', sucesso: 'Projeto arquivado.' },
+  desarquivar: { titulo: 'Desarquivar projeto', descricao: 'A ficha volta à lista de projetos faturados, sem alterar o financeiro.', sucesso: 'Projeto desarquivado.' },
+}
+
+const estadoProjeto = (p: ProjetoResumo) => p.inativo_em
+  ? (p.faturado_em ? 'Arquivado' : 'Na lixeira')
+  : (p.faturado_em ? 'Faturado' : 'Rascunho')
 
 const formas: Record<FormaPagamento, string> = {
   pix: 'Pix', dinheiro: 'Dinheiro', transferencia: 'Transferência', boleto: 'Boleto',
@@ -85,9 +97,14 @@ export default function Projetos() {
   const [alterado, setAlterado] = useState(false)
   const [erro, setErro] = useState('')
   const [confirmando, setConfirmando] = useState(false)
+  const [mudandoEstado, setMudandoEstado] = useState<AcaoEstadoProjeto | null>(null)
   const [vencimento, setVencimento] = useState(todayISO)
   const [forma, setForma] = useState<FormaPagamento>('pix')
-  const [impressao, setImpressao] = useState<'financeiro' | 'execucao' | null>(null)
+  const [impressao, setImpressao] = useState<{ tipo: 'financeiro' | 'execucao'; p: Projeto } | null>(null)
+  const [previews, setPreviews] = useState<Record<string, string>>({})
+  const [erroFotos, setErroFotos] = useState(false)
+  const [tentativaFotos, setTentativaFotos] = useState(0)
+  const fotosProjeto = projeto?.fotos
   const form = useRef<HTMLFormElement>(null)
   const envio = useRef(false)
   const importador = useRef<HTMLInputElement>(null)
@@ -109,6 +126,20 @@ export default function Projetos() {
   }, [alterado])
 
   useEffect(() => {
+    let ativo = true
+    if (fotosProjeto) {
+      carregarFotosProjeto(fotosProjeto).then(fotos => {
+        if (!ativo) return
+        const imagens = Object.fromEntries((['antes', 'depois'] as const).flatMap(grupo =>
+          fotosProjeto[grupo].map((original, i) => [original, fotos[grupo][i]] as const)))
+        setPreviews(imagens)
+        setErroFotos(false)
+      }).catch(() => { if (ativo) setErroFotos(true) })
+    }
+    return () => { ativo = false }
+  }, [fotosProjeto, tentativaFotos])
+
+  useEffect(() => {
     if (!impressao) return
     let ativo = true
     const frame = requestAnimationFrame(async () => {
@@ -124,7 +155,10 @@ export default function Projetos() {
   const trocar = (p: Projeto | null) => {
     setErro('')
     setProjeto(p)
+    setPreviews({})
+    setErroFotos(false)
     setAlterado(false)
+    setMudandoEstado(null)
     if (p) window.scrollTo(0, 0)
   }
   const podeSair = () => !alterado || window.confirm('Descartar as alterações ainda não salvas da ficha atual?')
@@ -155,7 +189,7 @@ export default function Projetos() {
     if (!projeto || !arquivos.length) return
     const fotos = projeto.fotos[chave]
     void executar(async () => {
-      if (fotos.length + arquivos.length > MAX_FOTOS) throw new Error('O limite é de seis fotos por grupo.')
+      if (fotos.length + arquivos.length > MAX_FOTOS) throw new Error('O limite é de 12 fotos por grupo.')
       const novas: string[] = []
       for (const arquivo of arquivos) {
         if (!/^image\/(jpeg|png|webp|gif)$/.test(arquivo.type) || arquivo.size > 12_000_000) {
@@ -164,6 +198,14 @@ export default function Projetos() {
         novas.push(await compactarFoto(arquivo))
       }
       editar({ fotos: { ...projeto.fotos, [chave]: [...fotos, ...novas] } })
+    })
+  }
+  const prepararRelatorio = (tipo: 'financeiro' | 'execucao' | 'json') => {
+    if (!projeto) return
+    void executar(async () => {
+      const completo = { ...projeto, fotos: await carregarFotosProjeto(projeto.fotos) }
+      if (tipo === 'json') exportarProjeto(completo)
+      else setImpressao({ tipo, p: completo })
     })
   }
   const solicitarFaturamento = () => {
@@ -180,10 +222,13 @@ export default function Projetos() {
     setConfirmando(true)
   }
   const total = projeto ? custoProjeto(projeto.custos) : 0
+  const acaoDisponivel = projeto && projeto.versao > 0 ? acaoEstadoProjeto(projeto) : null
   const filtrados = lista.filter(p => {
     const texto = [p.titulo, p.cliente_nome, p.referencia].join(' ').toLocaleLowerCase('pt-BR')
-    return texto.includes(busca.trim().toLocaleLowerCase('pt-BR')) &&
-      (filtro === 'todos' || (filtro === 'faturados' ? p.faturado_em : !p.faturado_em))
+    if (!texto.includes(busca.trim().toLocaleLowerCase('pt-BR'))) return false
+    if (filtro === 'lixeira') return Boolean(p.inativo_em && !p.faturado_em)
+    if (filtro === 'arquivados') return Boolean(p.inativo_em && p.faturado_em)
+    return !p.inativo_em && (filtro === 'todos' || (filtro === 'faturados' ? p.faturado_em : !p.faturado_em))
   })
 
   return <div className="projetos-app">
@@ -212,16 +257,17 @@ export default function Projetos() {
       </div>
     </header>
 
-    {erro && !confirmando && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800">{erro}</p>}
+    {erro && !confirmando && !mudandoEstado && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800">{erro}</p>}
     {!cloudMode && <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">Modo local. Os rascunhos ficam neste navegador; o faturamento exige o sistema conectado.</p>}
 
     {!projeto ? <section className="projeto-bloco">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2><span>{lista.length}</span>Projetos cadastrados</h2>
+        <h2><span>{filtrados.length}</span>Projetos encontrados</h2>
         <div className="flex flex-wrap gap-2">
           <input value={busca} onChange={e => setBusca(e.target.value)} aria-label="Buscar projetos" placeholder="Nome, cliente ou referência" className={inputClass} />
           <select value={filtro} onChange={e => setFiltro(e.target.value)} aria-label="Filtrar projetos" className={inputClass}>
-            <option value="todos">Todos</option><option value="rascunhos">Rascunhos</option><option value="faturados">Faturados</option>
+            <option value="todos">Todos ativos</option><option value="rascunhos">Rascunhos</option><option value="faturados">Faturados</option>
+            <option value="lixeira">Lixeira</option><option value="arquivados">Arquivados</option>
           </select>
         </div>
       </div>
@@ -230,14 +276,17 @@ export default function Projetos() {
         : <ul className="projeto-lista">{filtrados.map(p => <li key={p.id}>
           <div><p className="projeto-ref">{p.referencia} · {formatDateBR(p.data_projeto)}</p><h3>{p.titulo}</h3><p>{p.cliente_nome || 'Cliente não informado'}</p></div>
           <div><p className="projeto-ref">Valor de venda</p><strong>{formatCents(p.valor_centavos)}</strong><p>Custo: {formatCents(p.custo_centavos)}</p></div>
-          <span className={'projeto-status' + (p.faturado_em ? ' faturado' : '')}>{p.faturado_em ? 'Faturado' : 'Rascunho'}</span>
+          <span className={'projeto-status' + (p.faturado_em ? ' faturado' : '')}>{estadoProjeto(p)}</span>
           <Button small variant="secondary" disabled={ocupado} onClick={() => void executar(async () => trocar(await abrirProjeto(p.id)))}>Abrir</Button>
         </li>)}</ul>}
     </section> : <>
       <div className="projeto-ficha-bar">
         <div><p className="projeto-ref">{projeto.referencia}</p><h2>{projeto.titulo || 'Nova ficha de projeto'}</h2></div>
-        <span className={'projeto-status' + (projeto.faturado_em ? ' faturado' : '')}>{projeto.faturado_em ? 'Faturado' : 'Rascunho'}</span>
+        <span className={'projeto-status' + (projeto.faturado_em ? ' faturado' : '')}>{estadoProjeto(projeto)}</span>
       </div>
+      {projeto.inativo_em && <p className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
+        {projeto.faturado_em ? 'Projeto arquivado. A fatura e os lançamentos continuam disponíveis.' : 'Este rascunho está na lixeira. Restaure o projeto para voltar a editar.'}
+      </p>}
       {projeto.faturado_em && <aside className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-950">
         Fatura <strong>{projeto.fatura_numero}</strong> emitida. {projeto.conta_paga_id ? 'Os custos foram lançados em Contas a Pagar → Pagas.' : 'Não havia custos para lançar.'}
         <div className="mt-2 flex flex-wrap gap-4"><Link className="underline" to="/faturas">Ver faturas</Link>{projeto.conta_paga_id && <Link className="underline" to="/contas-pagar?status=pagas">Ver despesas pagas</Link>}</div>
@@ -247,7 +296,7 @@ export default function Projetos() {
         e.preventDefault()
         void executar(async () => { await salvar(projeto); showToast('Projeto salvo.'); await listaAtual() })
       }}>
-        <fieldset disabled={ocupado || Boolean(projeto.faturado_em)} className="projeto-campos">
+        <fieldset disabled={ocupado || Boolean(projeto.faturado_em || projeto.inativo_em)} className="projeto-campos">
           <Secao n="01" titulo="Identificação">
             <div className="projeto-grid">
               <label>Nome do projeto<input required maxLength={160} value={projeto.titulo} onChange={e => editar({ titulo: e.target.value })} className={inputClass} placeholder="Ex.: Fachada em ACM" /></label>
@@ -283,12 +332,20 @@ export default function Projetos() {
             </dl>
           </Secao>
           <Secao n="03" titulo="Registro fotográfico">
+            <p className="mb-2 text-sm text-slate-600">Até {MAX_FOTOS} fotos em cada grupo. Dá para selecionar várias de uma vez.</p>
+            {erroFotos && <div className="mb-2 text-sm text-amber-900" role="status">
+              Algumas fotos não carregaram.
+              <Button type="button" variant="ghost" onClick={() => setTentativaFotos(n => n + 1)}>Tentar novamente</Button>
+            </div>}
             <div className="projeto-grid">
               {(['antes', 'depois'] as const).map(chave => <div className="projeto-fotos" key={chave}>
                 <h3>{chave === 'antes' ? 'Antes' : 'Depois'} <small>{projeto.fotos[chave].length}/{MAX_FOTOS}</small></h3>
                 {projeto.fotos[chave].length === 0 && <p>Nenhuma foto anexada.</p>}
                 <div className="projeto-fotos-grid">{projeto.fotos[chave].map((foto, i) =>
-                  <figure key={i}><img src={foto} alt={(chave === 'antes' ? 'Antes ' : 'Depois ') + (i + 1)} /><button type="button" aria-label={'Remover foto ' + chave + ' ' + (i + 1)} onClick={() => editar({ fotos: { ...projeto.fotos, [chave]: projeto.fotos[chave].filter((_, j) => i !== j) } })}>×</button></figure>
+                  <figure key={i}>{previews[foto] || foto.startsWith('data:image/jpeg;base64,')
+                    ? <img src={previews[foto] ?? foto} alt={(chave === 'antes' ? 'Antes ' : 'Depois ') + (i + 1)} />
+                    : <span className="block p-2 text-xs text-slate-600">{erroFotos ? 'Foto indisponível' : 'Carregando foto…'}</span>}
+                    <button type="button" aria-label={'Remover foto ' + chave + ' ' + (i + 1)} onClick={() => editar({ fotos: { ...projeto.fotos, [chave]: projeto.fotos[chave].filter((_, j) => i !== j) } })}>×</button></figure>
                 )}</div>
                 {projeto.fotos[chave].length < MAX_FOTOS && !projeto.faturado_em && <label className="projeto-upload">+ Anexar fotos<input className="sr-only" type="file" multiple accept="image/jpeg,image/png,image/webp,image/gif" aria-label={'Anexar fotos ' + chave} onChange={e => { anexar(chave, Array.from(e.target.files ?? [])); e.target.value = '' }} /></label>}
               </div>)}
@@ -300,17 +357,43 @@ export default function Projetos() {
         </fieldset>
         <div className="projeto-acao">
           <div className="flex flex-wrap gap-2">
-            <Button type="button" variant="secondary" disabled={ocupado} onClick={() => setImpressao('execucao')}>Relatório de execução / PDF</Button>
-            <Button type="button" variant="secondary" disabled={ocupado} onClick={() => setImpressao('financeiro')}>Relatório financeiro / PDF</Button>
-            <Button type="button" variant="secondary" disabled={ocupado} onClick={() => exportarProjeto(projeto)}>Exportar JSON</Button>
+            <Button type="button" variant="secondary" disabled={ocupado} onClick={() => prepararRelatorio('execucao')}>Relatório de execução / PDF</Button>
+            <Button type="button" variant="secondary" disabled={ocupado} onClick={() => prepararRelatorio('financeiro')}>Relatório financeiro / PDF</Button>
+            <Button type="button" variant="secondary" disabled={ocupado} onClick={() => prepararRelatorio('json')}>Exportar JSON</Button>
           </div>
-          {!projeto.faturado_em && <div className="flex flex-wrap gap-2">
+          {acaoDisponivel && <Button type="button" variant="secondary" disabled={ocupado} onClick={() => {
+            setErro('')
+            setMudandoEstado(acaoDisponivel)
+          }}>{mudancas[acaoDisponivel].titulo}</Button>}
+          {!projeto.faturado_em && !projeto.inativo_em && <div className="flex flex-wrap gap-2">
             <Button type="submit" variant="secondary" disabled={ocupado}>Salvar rascunho</Button>
             {cloudMode && <button type="button" className="projeto-primario" disabled={ocupado} onClick={solicitarFaturamento}>Concluir e faturar</button>}
           </div>}
         </div>
       </form>
-      {impressao && <Relatorio p={projeto} tipo={impressao} />}
+      {mudandoEstado && <Modal open title={mudancas[mudandoEstado].titulo} onClose={() => { if (!ocupado) setMudandoEstado(null) }}>
+        <form className="space-y-4" onSubmit={e => {
+          e.preventDefault()
+          void executar(async () => {
+            await mudarEstadoProjeto(projeto, mudandoEstado)
+            setFiltro(mudandoEstado === 'lixeira' ? 'lixeira' : mudandoEstado === 'arquivar' ? 'arquivados' : 'todos')
+            setBusca('')
+            trocar(null)
+            showToast(mudancas[mudandoEstado].sucesso)
+            try { await listaAtual() } catch { setErro('A ação foi concluída. Atualize a lista para conferir o projeto.') }
+          })
+        }}>
+          <p className="text-sm font-medium text-slate-900">{projeto.titulo}</p>
+          <p className="text-sm text-slate-700">{mudancas[mudandoEstado].descricao}</p>
+          {alterado && <p className="text-sm text-amber-900">As alterações não salvas desta ficha serão descartadas ao confirmar.</p>}
+          {erro && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{erro}</p>}
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button type="button" variant="secondary" disabled={ocupado} onClick={() => setMudandoEstado(null)}>Cancelar</Button>
+            <button type="submit" className="projeto-primario" disabled={ocupado}>{ocupado ? 'Aguarde…' : 'Confirmar'}</button>
+          </div>
+        </form>
+      </Modal>}
+      {impressao && <Relatorio p={impressao.p} tipo={impressao.tipo} />}
       <Modal open={confirmando} title="Concluir e faturar projeto" onClose={() => { if (!ocupado) setConfirmando(false) }}>
         <form className="space-y-4" onSubmit={e => {
           e.preventDefault()

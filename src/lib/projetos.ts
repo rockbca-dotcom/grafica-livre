@@ -15,7 +15,12 @@ export type ProjetoResumo = {
   fatura_numero: string | null
   conta_paga_id: string | null
   faturado_em: string | null
+  inativo_em?: string | null
 }
+export type AcaoEstadoProjeto = 'lixeira' | 'restaurar' | 'arquivar' | 'desarquivar'
+export const acaoEstadoProjeto = (p: ProjetoResumo): AcaoEstadoProjeto =>
+  p.faturado_em ? (p.inativo_em ? 'desarquivar' : 'arquivar') : (p.inativo_em ? 'restaurar' : 'lixeira')
+
 export type Projeto = ProjetoResumo & {
   cliente_id: string | null
   execucao: string
@@ -23,7 +28,7 @@ export type Projeto = ProjetoResumo & {
   fotos: FotosProjeto
 }
 
-export const MAX_FOTOS = 6
+export const MAX_FOTOS = 12
 export const MAX_FOTO = 240_000
 export const MAX_CUSTOS = 80
 export const MAX_VALOR = 999_999_999
@@ -95,7 +100,7 @@ export async function importarProjeto(file: File): Promise<Projeto> {
   const grupo = (v: unknown) => Array.isArray(v) ? v : []
   const before = grupo(d.photos?.before ?? (d.photo ? [d.photo] : []))
   const after = grupo(d.photos?.after)
-  if (before.length > MAX_FOTOS || after.length > MAX_FOTOS) throw new Error('O limite é de seis fotos por grupo.')
+  if (before.length > MAX_FOTOS || after.length > MAX_FOTOS) throw new Error('O limite é de 12 fotos por grupo.')
   const p = novoProjeto()
   const costs = d.costs.map((line: { name?: unknown; qty?: unknown; unit?: unknown }) => ({
     nome: txt(line?.name, 160),
@@ -122,6 +127,9 @@ export async function importarProjeto(file: File): Promise<Projeto> {
 }
 
 export function exportarProjeto(p: Projeto) {
+  if ([...p.fotos.antes, ...p.fotos.depois].some(foto => !imagemSegura.test(foto))) {
+    throw new Error('Aguarde o carregamento das fotos antes de exportar.')
+  }
   const arquivo = {
     version: 2, project: p.titulo, client: p.cliente_nome, date: p.data_projeto, ref: p.referencia,
     price: campoDecimal(p.valor_centavos), execution: p.execucao,
