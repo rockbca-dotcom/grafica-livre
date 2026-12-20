@@ -6,16 +6,28 @@ import { Button, Modal, inputClass } from '../components/ui'
 import { useAuth } from '../context/AuthContext'
 import { useData } from '../context/DataContext'
 import { useToast } from '../context/ToastContext'
-import { abrirProjeto, faturarProjeto, listarProjetos, salvarProjeto } from '../data/projetosApi'
+import { abrirProjeto, faturarProjeto, listarProjetos, mudarEstadoProjeto, salvarProjeto } from '../data/projetosApi'
+import { carregarFotosProjeto } from '../data/fotosProjetoApi'
 import { formatDateBR, todayISO } from '../lib/dates'
 import { formatCents } from '../lib/money'
 import {
-  compactarFoto, custoLinha, custoProjeto, decimalEmCentavos, exportarProjeto, importarProjeto,
+  acaoEstadoProjeto, compactarFoto, custoLinha, custoProjeto, decimalEmCentavos, exportarProjeto, importarProjeto,
   MAX_CUSTOS, MAX_FOTOS, MAX_VALOR, novoCusto, novoProjeto, referenciaProjeto,
 } from '../lib/projetos'
-import type { FotosProjeto, Projeto, ProjetoResumo } from '../lib/projetos'
+import type { AcaoEstadoProjeto, FotosProjeto, Projeto, ProjetoResumo } from '../lib/projetos'
 import type { FormaPagamento } from '../types'
 import './projetos.css'
+
+const mudancas: Record<AcaoEstadoProjeto, { titulo: string; descricao: string; sucesso: string }> = {
+  lixeira: { titulo: 'Mover para a lixeira', descricao: 'O rascunho sai da lista principal, mas a ficha e as fotos ficam guardadas. Você pode restaurar o projeto na Lixeira.', sucesso: 'Projeto movido para a lixeira.' },
+  restaurar: { titulo: 'Restaurar projeto', descricao: 'A ficha e suas fotos voltam à lista de rascunhos.', sucesso: 'Projeto restaurado.' },
+  arquivar: { titulo: 'Arquivar projeto', descricao: 'A ficha sai da lista principal. A fatura e os lançamentos financeiros permanecem exatamente como estão.', sucesso: 'Projeto arquivado.' },
+  desarquivar: { titulo: 'Desarquivar projeto', descricao: 'A ficha volta à lista de projetos faturados, sem alterar o financeiro.', sucesso: 'Projeto desarquivado.' },
+}
+
+const estadoProjeto = (p: ProjetoResumo) => p.inativo_em
+  ? (p.faturado_em ? 'Arquivado' : 'Na lixeira')
+  : (p.faturado_em ? 'Faturado' : 'Rascunho')
 
 const formas: Record<FormaPagamento, string> = {
   pix: 'Pix', dinheiro: 'Dinheiro', transferencia: 'Transferência', boleto: 'Boleto',
@@ -56,6 +68,10 @@ function Relatorio({ p, tipo }: { p: Projeto; tipo: 'financeiro' | 'execucao' })
     <header><div><strong>AMEI</strong><p>Comunicação visual</p></div><h1>{tipo === 'financeiro' ? 'Relatório financeiro' : 'Relatório de execução'}</h1></header>
     <h2>{p.titulo || 'Projeto sem título'}</h2>
     <p>{p.cliente_nome || 'Cliente não informado'} · {p.referencia} · {formatDateBR(p.data_projeto)}</p>
+    {p.orcamento_snapshot && <>
+      <h3>Itens do orçamento {p.orcamento_snapshot.numero}</h3>
+      <ul>{p.orcamento_snapshot.itens.map((item, i) => <li key={i}>{item.qtd} × {item.descricao}</li>)}</ul>
+    </>}
     {tipo === 'financeiro' && <>
       <h3>Custos do projeto</h3>
       <table><thead><tr><th>Item</th><th>Qtd.</th><th>Unitário</th><th>Total</th></tr></thead>
@@ -85,9 +101,17 @@ export default function Projetos() {
   const [alterado, setAlterado] = useState(false)
   const [erro, setErro] = useState('')
   const [confirmando, setConfirmando] = useState(false)
+  const [janelaOrcamento, setJanelaOrcamento] = useState<'novo' | 'vincular' | null>(null)
+  const [orcamentoSelecionado, setOrcamentoSelecionado] = useState('')
+  const [revisaoValor, setRevisaoValor] = useState(0)
+  const [mudandoEstado, setMudandoEstado] = useState<AcaoEstadoProjeto | null>(null)
   const [vencimento, setVencimento] = useState(todayISO)
   const [forma, setForma] = useState<FormaPagamento>('pix')
-  const [impressao, setImpressao] = useState<'financeiro' | 'execucao' | null>(null)
+  const [impressao, setImpressao] = useState<{ tipo: 'financeiro' | 'execucao'; p: Projeto } | null>(null)
+  const [previews, setPreviews] = useState<Record<string, string>>({})
+  const [erroFotos, setErroFotos] = useState(false)
+  const [tentativaFotos, setTentativaFotos] = useState(0)
+  const fotosProjeto = projeto?.fotos
   const form = useRef<HTMLFormElement>(null)
   const envio = useRef(false)
   const importador = useRef<HTMLInputElement>(null)
@@ -109,6 +133,20 @@ export default function Projetos() {
   }, [alterado])
 
   useEffect(() => {
+    let ativo = true
+    if (fotosProjeto) {
+      carregarFotosProjeto(fotosProjeto).then(fotos => {
+        if (!ativo) return
+        const imagens = Object.fromEntries((['antes', 'depois'] as const).flatMap(grupo =>
+          fotosProjeto[grupo].map((original, i) => [original, fotos[grupo][i]] as const)))
+        setPreviews(imagens)
+        setErroFotos(false)
+      }).catch(() => { if (ativo) setErroFotos(true) })
+    }
+    return () => { ativo = false }
+  }, [fotosProjeto, tentativaFotos])
+
+  useEffect(() => {
     if (!impressao) return
     let ativo = true
     const frame = requestAnimationFrame(async () => {
@@ -124,8 +162,41 @@ export default function Projetos() {
   const trocar = (p: Projeto | null) => {
     setErro('')
     setProjeto(p)
+    setPreviews({})
+    setErroFotos(false)
     setAlterado(false)
+    setMudandoEstado(null)
     if (p) window.scrollTo(0, 0)
+  }
+  const abrirOrcamentos = (modo: 'novo' | 'vincular') => {
+    setOrcamentoSelecionado(modo === 'vincular' ? (projeto?.orcamento_id ?? '') : '')
+    setJanelaOrcamento(modo)
+  }
+  const orcamentosDisponiveis = db.orcamentos.filter(o => o.status !== 'recusado')
+    .sort((a, b) => b.data.localeCompare(a.data) || a.numero.localeCompare(b.numero))
+  const orcamentoParaAplicar = orcamentosDisponiveis.find(o => o.id === orcamentoSelecionado)
+  const aplicarOrcamento = () => {
+    const o = orcamentoParaAplicar
+    const cliente = o && db.clientes.find(c => c.id === o.clienteId)
+    if (!o || !cliente || !janelaOrcamento) return
+    const atual = janelaOrcamento === 'novo' ? novoProjeto() : projeto
+    if (!atual || atual.faturado_em || atual.inativo_em) return
+    if (janelaOrcamento === 'vincular' &&
+        ((atual.cliente_id && atual.cliente_id !== o.clienteId) ||
+          (atual.valor_centavos > 0 && atual.valor_centavos !== o.total)) &&
+        !window.confirm('Substituir o cliente e o valor de venda pelos dados deste orçamento? Os custos serão mantidos.')) return
+    setProjeto({
+      ...atual, titulo: atual.titulo || (o.itens[0]?.descricao || 'Projeto do orçamento ' + o.numero).slice(0, 160),
+      cliente_id: o.clienteId, cliente_nome: cliente.nome,
+      referencia: janelaOrcamento === 'novo' ? o.numero : atual.referencia,
+      valor_centavos: o.total, orcamento_id: o.id, orcamento_reaplicar: true,
+      orcamento_snapshot: { numero: o.numero, cliente_id: o.clienteId, total: o.total, itens: o.itens },
+    })
+    setRevisaoValor(n => n + 1)
+    setAlterado(true)
+    setJanelaOrcamento(null)
+    setErro('')
+    if (janelaOrcamento === 'novo') window.scrollTo(0, 0)
   }
   const podeSair = () => !alterado || window.confirm('Descartar as alterações ainda não salvas da ficha atual?')
   const editar = (patch: Partial<Projeto>) => {
@@ -155,7 +226,7 @@ export default function Projetos() {
     if (!projeto || !arquivos.length) return
     const fotos = projeto.fotos[chave]
     void executar(async () => {
-      if (fotos.length + arquivos.length > MAX_FOTOS) throw new Error('O limite é de seis fotos por grupo.')
+      if (fotos.length + arquivos.length > MAX_FOTOS) throw new Error('O limite é de 12 fotos por grupo.')
       const novas: string[] = []
       for (const arquivo of arquivos) {
         if (!/^image\/(jpeg|png|webp|gif)$/.test(arquivo.type) || arquivo.size > 12_000_000) {
@@ -166,6 +237,14 @@ export default function Projetos() {
       editar({ fotos: { ...projeto.fotos, [chave]: [...fotos, ...novas] } })
     })
   }
+  const prepararRelatorio = (tipo: 'financeiro' | 'execucao' | 'json') => {
+    if (!projeto) return
+    void executar(async () => {
+      const completo = { ...projeto, fotos: await carregarFotosProjeto(projeto.fotos) }
+      if (tipo === 'json') exportarProjeto(completo)
+      else setImpressao({ tipo, p: completo })
+    })
+  }
   const solicitarFaturamento = () => {
     if (!projeto || !form.current?.reportValidity()) return
     if (!projeto.cliente_id || projeto.valor_centavos <= 0) {
@@ -174,16 +253,31 @@ export default function Projetos() {
     if (projeto.custos.some(c => c.unitarioCentavos > 0 && (!c.nome.trim() || c.quantidadeCentesimos <= 0))) {
       setErro('Informe a descrição e a quantidade de cada custo com valor.'); return
     }
+    if (projeto.orcamento_id) {
+      const orc = db.orcamentos.find(o => o.id === projeto.orcamento_id)
+      const fatura = db.faturas.find(f => f.orcamentoId === projeto.orcamento_id)
+      if (fatura || orc?.status === 'faturado') {
+        setErro('Este orçamento já foi faturado' + (fatura ? ': ' + fatura.numero : '.') + ' Nenhuma nova cobrança foi criada.')
+        return
+      }
+      if (!orc || !['pendente', 'aprovado'].includes(orc.status)) {
+        setErro('O orçamento vinculado não está disponível para faturamento.')
+        return
+      }
+    }
     setErro('')
     setVencimento(todayISO())
     setForma('pix')
     setConfirmando(true)
   }
   const total = projeto ? custoProjeto(projeto.custos) : 0
+  const acaoDisponivel = projeto && projeto.versao > 0 ? acaoEstadoProjeto(projeto) : null
   const filtrados = lista.filter(p => {
     const texto = [p.titulo, p.cliente_nome, p.referencia].join(' ').toLocaleLowerCase('pt-BR')
-    return texto.includes(busca.trim().toLocaleLowerCase('pt-BR')) &&
-      (filtro === 'todos' || (filtro === 'faturados' ? p.faturado_em : !p.faturado_em))
+    if (!texto.includes(busca.trim().toLocaleLowerCase('pt-BR'))) return false
+    if (filtro === 'lixeira') return Boolean(p.inativo_em && !p.faturado_em)
+    if (filtro === 'arquivados') return Boolean(p.inativo_em && p.faturado_em)
+    return !p.inativo_em && (filtro === 'todos' || (filtro === 'faturados' ? p.faturado_em : !p.faturado_em))
   })
 
   return <div className="projetos-app">
@@ -198,6 +292,7 @@ export default function Projetos() {
           ? <Button variant="secondary" onClick={() => podeSair() && trocar(null)} disabled={ocupado}>Voltar à lista</Button>
           : <>
             <Button variant="secondary" onClick={() => importador.current?.click()} disabled={ocupado}>Importar JSON</Button>
+            <Button variant="secondary" onClick={() => abrirOrcamentos('novo')} disabled={ocupado}>Criar projeto a partir de um orçamento</Button>
             <button type="button" className="projeto-primario" disabled={ocupado} onClick={() => trocar(novoProjeto())}>+ Novo projeto</button>
           </>}
         <input ref={importador} type="file" hidden accept=".json,application/json" onChange={e => {
@@ -212,16 +307,17 @@ export default function Projetos() {
       </div>
     </header>
 
-    {erro && !confirmando && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800">{erro}</p>}
+    {erro && !confirmando && !mudandoEstado && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800">{erro}</p>}
     {!cloudMode && <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">Modo local. Os rascunhos ficam neste navegador; o faturamento exige o sistema conectado.</p>}
 
     {!projeto ? <section className="projeto-bloco">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2><span>{lista.length}</span>Projetos cadastrados</h2>
+        <h2><span>{filtrados.length}</span>Projetos encontrados</h2>
         <div className="flex flex-wrap gap-2">
           <input value={busca} onChange={e => setBusca(e.target.value)} aria-label="Buscar projetos" placeholder="Nome, cliente ou referência" className={inputClass} />
           <select value={filtro} onChange={e => setFiltro(e.target.value)} aria-label="Filtrar projetos" className={inputClass}>
-            <option value="todos">Todos</option><option value="rascunhos">Rascunhos</option><option value="faturados">Faturados</option>
+            <option value="todos">Todos ativos</option><option value="rascunhos">Rascunhos</option><option value="faturados">Faturados</option>
+            <option value="lixeira">Lixeira</option><option value="arquivados">Arquivados</option>
           </select>
         </div>
       </div>
@@ -230,14 +326,17 @@ export default function Projetos() {
         : <ul className="projeto-lista">{filtrados.map(p => <li key={p.id}>
           <div><p className="projeto-ref">{p.referencia} · {formatDateBR(p.data_projeto)}</p><h3>{p.titulo}</h3><p>{p.cliente_nome || 'Cliente não informado'}</p></div>
           <div><p className="projeto-ref">Valor de venda</p><strong>{formatCents(p.valor_centavos)}</strong><p>Custo: {formatCents(p.custo_centavos)}</p></div>
-          <span className={'projeto-status' + (p.faturado_em ? ' faturado' : '')}>{p.faturado_em ? 'Faturado' : 'Rascunho'}</span>
+          <span className={'projeto-status' + (p.faturado_em ? ' faturado' : '')}>{estadoProjeto(p)}</span>
           <Button small variant="secondary" disabled={ocupado} onClick={() => void executar(async () => trocar(await abrirProjeto(p.id)))}>Abrir</Button>
         </li>)}</ul>}
     </section> : <>
       <div className="projeto-ficha-bar">
         <div><p className="projeto-ref">{projeto.referencia}</p><h2>{projeto.titulo || 'Nova ficha de projeto'}</h2></div>
-        <span className={'projeto-status' + (projeto.faturado_em ? ' faturado' : '')}>{projeto.faturado_em ? 'Faturado' : 'Rascunho'}</span>
+        <span className={'projeto-status' + (projeto.faturado_em ? ' faturado' : '')}>{estadoProjeto(projeto)}</span>
       </div>
+      {projeto.inativo_em && <p className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
+        {projeto.faturado_em ? 'Projeto arquivado. A fatura e os lançamentos continuam disponíveis.' : 'Este rascunho está na lixeira. Restaure o projeto para voltar a editar.'}
+      </p>}
       {projeto.faturado_em && <aside className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-950">
         Fatura <strong>{projeto.fatura_numero}</strong> emitida. {projeto.conta_paga_id ? 'Os custos foram lançados em Contas a Pagar → Pagas.' : 'Não havia custos para lançar.'}
         <div className="mt-2 flex flex-wrap gap-4"><Link className="underline" to="/faturas">Ver faturas</Link>{projeto.conta_paga_id && <Link className="underline" to="/contas-pagar?status=pagas">Ver despesas pagas</Link>}</div>
@@ -247,13 +346,13 @@ export default function Projetos() {
         e.preventDefault()
         void executar(async () => { await salvar(projeto); showToast('Projeto salvo.'); await listaAtual() })
       }}>
-        <fieldset disabled={ocupado || Boolean(projeto.faturado_em)} className="projeto-campos">
+        <fieldset disabled={ocupado || Boolean(projeto.faturado_em || projeto.inativo_em)} className="projeto-campos">
           <Secao n="01" titulo="Identificação">
             <div className="projeto-grid">
               <label>Nome do projeto<input required maxLength={160} value={projeto.titulo} onChange={e => editar({ titulo: e.target.value })} className={inputClass} placeholder="Ex.: Fachada em ACM" /></label>
               <label>Data do projeto<input required type="date" value={projeto.data_projeto} onChange={e => editar({ data_projeto: e.target.value })} className={inputClass} /></label>
               <label>Nome do cliente<input maxLength={160} value={projeto.cliente_nome} readOnly={Boolean(projeto.cliente_id)} onChange={e => editar({ cliente_nome: e.target.value })} className={inputClass} placeholder="Nome na ficha" /></label>
-              <label>Cliente cadastrado para faturar<select className={inputClass} value={projeto.cliente_id ?? ''} onChange={e => {
+              <label>Cliente cadastrado para faturar<select disabled={Boolean(projeto.orcamento_id)} className={inputClass} value={projeto.cliente_id ?? ''} onChange={e => {
                 const cliente = db.clientes.find(c => c.id === e.target.value)
                 editar({ cliente_id: cliente?.id ?? null, cliente_nome: cliente?.nome ?? projeto.cliente_nome })
               }}><option value="">Selecione o cadastro</option>{[...db.clientes].sort((a, b) => a.nome.localeCompare(b.nome)).map(c => <option value={c.id} key={c.id}>{c.nome}</option>)}</select></label>
@@ -261,9 +360,32 @@ export default function Projetos() {
                 <label htmlFor="projeto-referencia">Número / Referência</label>
                 <div className="mt-1 flex gap-2"><input id="projeto-referencia" required maxLength={60} value={projeto.referencia} onChange={e => editar({ referencia: e.target.value })} className={inputClass} /><Button variant="secondary" type="button" onClick={() => editar({ referencia: referenciaProjeto() })}>Gerar código</Button></div>
               </div>
-              <label>Valor cobrado (R$)<Decimal valor={projeto.valor_centavos} limite={MAX_VALOR} onChange={n => editar({ valor_centavos: n })} /></label>
+              <label>Valor cobrado (R$)<Decimal key={revisaoValor} valor={projeto.valor_centavos} limite={MAX_VALOR} onChange={n => editar({ valor_centavos: n })} /></label>
             </div>
           </Secao>
+          <section className="projeto-bloco" aria-label="Orçamento vinculado">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2>Orçamento vinculado</h2>
+                {projeto.orcamento_snapshot
+                  ? <p>{projeto.orcamento_snapshot.numero} · {formatCents(projeto.orcamento_snapshot.total)} · {projeto.orcamento_snapshot.itens.length} {projeto.orcamento_snapshot.itens.length === 1 ? 'item' : 'itens'}</p>
+                  : <p>Traga o cliente, os itens e o valor da venda. Os custos continuam separados.</p>}
+              </div>
+              {!projeto.faturado_em && <div className="flex flex-wrap gap-2">
+                <Button type="button" variant="secondary" onClick={() => abrirOrcamentos('vincular')}>{projeto.orcamento_id ? 'Trocar ou reaplicar orçamento' : 'Vincular orçamento'}</Button>
+                {projeto.orcamento_id && <Button type="button" variant="ghost" onClick={() => {
+                  if (window.confirm('Remover o vínculo? O cliente, o valor de venda e os custos serão mantidos.')) {
+                    editar({ orcamento_id: null, orcamento_snapshot: null, orcamento_reaplicar: false })
+                  }
+                }}>Desvincular</Button>}
+              </div>}
+            </div>
+            {projeto.orcamento_snapshot && <ul aria-label="Itens do orçamento" className="mt-3 space-y-1 text-sm">
+              {projeto.orcamento_snapshot.itens.map((item, i) => <li key={i}>
+                {item.qtd} × {item.descricao} · {formatCents(item.total)}
+              </li>)}
+            </ul>}
+          </section>
           <Secao n="02" titulo="Custos do projeto">
             <div className="projeto-custos">
               {projeto.custos.map((item, i) => <div className="projeto-custo" key={i + '-' + projeto.custos.length}>
@@ -283,12 +405,20 @@ export default function Projetos() {
             </dl>
           </Secao>
           <Secao n="03" titulo="Registro fotográfico">
+            <p className="mb-2 text-sm text-slate-600">Até {MAX_FOTOS} fotos em cada grupo. Dá para selecionar várias de uma vez.</p>
+            {erroFotos && <div className="mb-2 text-sm text-amber-900" role="status">
+              Algumas fotos não carregaram.
+              <Button type="button" variant="ghost" onClick={() => setTentativaFotos(n => n + 1)}>Tentar novamente</Button>
+            </div>}
             <div className="projeto-grid">
               {(['antes', 'depois'] as const).map(chave => <div className="projeto-fotos" key={chave}>
                 <h3>{chave === 'antes' ? 'Antes' : 'Depois'} <small>{projeto.fotos[chave].length}/{MAX_FOTOS}</small></h3>
                 {projeto.fotos[chave].length === 0 && <p>Nenhuma foto anexada.</p>}
                 <div className="projeto-fotos-grid">{projeto.fotos[chave].map((foto, i) =>
-                  <figure key={i}><img src={foto} alt={(chave === 'antes' ? 'Antes ' : 'Depois ') + (i + 1)} /><button type="button" aria-label={'Remover foto ' + chave + ' ' + (i + 1)} onClick={() => editar({ fotos: { ...projeto.fotos, [chave]: projeto.fotos[chave].filter((_, j) => i !== j) } })}>×</button></figure>
+                  <figure key={i}>{previews[foto] || foto.startsWith('data:image/jpeg;base64,')
+                    ? <img src={previews[foto] ?? foto} alt={(chave === 'antes' ? 'Antes ' : 'Depois ') + (i + 1)} />
+                    : <span className="block p-2 text-xs text-slate-600">{erroFotos ? 'Foto indisponível' : 'Carregando foto…'}</span>}
+                    <button type="button" aria-label={'Remover foto ' + chave + ' ' + (i + 1)} onClick={() => editar({ fotos: { ...projeto.fotos, [chave]: projeto.fotos[chave].filter((_, j) => i !== j) } })}>×</button></figure>
                 )}</div>
                 {projeto.fotos[chave].length < MAX_FOTOS && !projeto.faturado_em && <label className="projeto-upload">+ Anexar fotos<input className="sr-only" type="file" multiple accept="image/jpeg,image/png,image/webp,image/gif" aria-label={'Anexar fotos ' + chave} onChange={e => { anexar(chave, Array.from(e.target.files ?? [])); e.target.value = '' }} /></label>}
               </div>)}
@@ -300,17 +430,43 @@ export default function Projetos() {
         </fieldset>
         <div className="projeto-acao">
           <div className="flex flex-wrap gap-2">
-            <Button type="button" variant="secondary" disabled={ocupado} onClick={() => setImpressao('execucao')}>Relatório de execução / PDF</Button>
-            <Button type="button" variant="secondary" disabled={ocupado} onClick={() => setImpressao('financeiro')}>Relatório financeiro / PDF</Button>
-            <Button type="button" variant="secondary" disabled={ocupado} onClick={() => exportarProjeto(projeto)}>Exportar JSON</Button>
+            <Button type="button" variant="secondary" disabled={ocupado} onClick={() => prepararRelatorio('execucao')}>Relatório de execução / PDF</Button>
+            <Button type="button" variant="secondary" disabled={ocupado} onClick={() => prepararRelatorio('financeiro')}>Relatório financeiro / PDF</Button>
+            <Button type="button" variant="secondary" disabled={ocupado} onClick={() => prepararRelatorio('json')}>Exportar JSON</Button>
           </div>
-          {!projeto.faturado_em && <div className="flex flex-wrap gap-2">
+          {acaoDisponivel && <Button type="button" variant="secondary" disabled={ocupado} onClick={() => {
+            setErro('')
+            setMudandoEstado(acaoDisponivel)
+          }}>{mudancas[acaoDisponivel].titulo}</Button>}
+          {!projeto.faturado_em && !projeto.inativo_em && <div className="flex flex-wrap gap-2">
             <Button type="submit" variant="secondary" disabled={ocupado}>Salvar rascunho</Button>
             {cloudMode && <button type="button" className="projeto-primario" disabled={ocupado} onClick={solicitarFaturamento}>Concluir e faturar</button>}
           </div>}
         </div>
       </form>
-      {impressao && <Relatorio p={projeto} tipo={impressao} />}
+      {mudandoEstado && <Modal open title={mudancas[mudandoEstado].titulo} onClose={() => { if (!ocupado) setMudandoEstado(null) }}>
+        <form className="space-y-4" onSubmit={e => {
+          e.preventDefault()
+          void executar(async () => {
+            await mudarEstadoProjeto(projeto, mudandoEstado)
+            setFiltro(mudandoEstado === 'lixeira' ? 'lixeira' : mudandoEstado === 'arquivar' ? 'arquivados' : 'todos')
+            setBusca('')
+            trocar(null)
+            showToast(mudancas[mudandoEstado].sucesso)
+            try { await listaAtual() } catch { setErro('A ação foi concluída. Atualize a lista para conferir o projeto.') }
+          })
+        }}>
+          <p className="text-sm font-medium text-slate-900">{projeto.titulo}</p>
+          <p className="text-sm text-slate-700">{mudancas[mudandoEstado].descricao}</p>
+          {alterado && <p className="text-sm text-amber-900">As alterações não salvas desta ficha serão descartadas ao confirmar.</p>}
+          {erro && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{erro}</p>}
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button type="button" variant="secondary" disabled={ocupado} onClick={() => setMudandoEstado(null)}>Cancelar</Button>
+            <button type="submit" className="projeto-primario" disabled={ocupado}>{ocupado ? 'Aguarde…' : 'Confirmar'}</button>
+          </div>
+        </form>
+      </Modal>}
+      {impressao && <Relatorio p={impressao.p} tipo={impressao.tipo} />}
       <Modal open={confirmando} title="Concluir e faturar projeto" onClose={() => { if (!ocupado) setConfirmando(false) }}>
         <form className="space-y-4" onSubmit={e => {
           e.preventDefault()
@@ -341,5 +497,28 @@ export default function Projetos() {
         </form>
       </Modal>
     </>}
+    <Modal open={janelaOrcamento !== null} title={janelaOrcamento === 'novo' ? 'Criar projeto a partir de um orçamento' : 'Vincular orçamento'} onClose={() => setJanelaOrcamento(null)}>
+      <div className="space-y-4">
+        {!orcamentosDisponiveis.length ? <p>Não há orçamentos disponíveis.</p> : <>
+          <label>Selecione o orçamento<select className={inputClass} value={orcamentoSelecionado} onChange={e => setOrcamentoSelecionado(e.target.value)}>
+            <option value="">Selecione</option>
+            {orcamentosDisponiveis.map(o => <option key={o.id} value={o.id}>
+              {o.numero} · {db.clientes.find(c => c.id === o.clienteId)?.nome ?? 'Cliente indisponível'} · {formatCents(o.total)} · {o.status}
+            </option>)}
+          </select></label>
+          {orcamentoParaAplicar && <div className="space-y-1 text-sm">
+            <p><strong>Valor de venda: {formatCents(orcamentoParaAplicar.total)}</strong></p>
+            <ul>{orcamentoParaAplicar.itens.map((item, i) => <li key={i}>{item.qtd} × {item.descricao}</li>)}</ul>
+            {orcamentoParaAplicar.status === 'faturado' && <p>Já faturado. O vínculo é apenas para consulta; não permite outra cobrança.</p>}
+          </div>}
+          <p className="text-sm text-slate-600">A ação não cria fatura nem altera o orçamento original. Confira e salve a ficha.</p>
+        </>}
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button variant="secondary" type="button" onClick={() => setJanelaOrcamento(null)}>Cancelar</Button>
+          <button className="projeto-primario" type="button" disabled={!orcamentoParaAplicar ||
+            !db.clientes.some(c => c.id === orcamentoParaAplicar.clienteId)} onClick={aplicarOrcamento}>Aplicar orçamento</button>
+        </div>
+      </div>
+    </Modal>
   </div>
 }
