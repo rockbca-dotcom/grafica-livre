@@ -268,7 +268,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
 
       refreshFinanceAfterProject: async () => {
         const novos = await a().load()
-        setDb(prev => ({ ...prev, faturas: novos.faturas, contasPagar: novos.contasPagar,
+        setDb(prev => ({ ...prev, faturas: novos.faturas, orcamentos: novos.orcamentos, contasPagar: novos.contasPagar,
           producaoCards: novos.producaoCards, empresa: { ...prev.empresa,
             proximoNumFatura: Math.max(prev.empresa.proximoNumFatura, novos.empresa.proximoNumFatura),
           },
